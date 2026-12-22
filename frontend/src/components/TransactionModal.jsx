@@ -10,6 +10,8 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { parseCurrencyInput } from '../lib/calculator';
+import CurrencyCalculatorInput from './CurrencyCalculatorInput';
 import {
   CONDITION_LABELS,
   PAYMENT_METHODS,
@@ -183,7 +185,7 @@ export default function TransactionModal({
   const [error, setError] = useState('');
 
   const installmentPreview = useMemo(() => {
-    const amountNum = Number(form.amount);
+    const amountNum = parseCurrencyInput(form.amount);
     const total = Number(form.installment_total);
     if (!Number.isFinite(amountNum) || amountNum <= 0 || !Number.isInteger(total) || total < 2) {
       return null;
@@ -251,7 +253,7 @@ export default function TransactionModal({
     e.preventDefault();
     setError('');
 
-    const amountNum = Number(form.amount);
+    const amountNum = parseCurrencyInput(form.amount);
     if (!form.description.trim() || form.amount === '' || !Number.isFinite(amountNum) || amountNum < 0) {
       setError('Preencha descrição e valor válido.');
       return;
@@ -477,15 +479,12 @@ export default function TransactionModal({
                         : 'Valor da Parcela (R$)'
                       : 'Valor (R$)'}
                   </label>
-                  <input
+                  <CurrencyCalculatorInput
                     id="tx-amount"
                     name="amount"
-                    type="number"
-                    min="0"
-                    step="0.01"
                     value={form.amount}
-                    onChange={(e) => setForm((p) => ({ ...p, amount: e.target.value }))}
-                    placeholder="0,00"
+                    onChange={(nextVal) => setForm((p) => ({ ...p, amount: nextVal }))}
+                    placeholder="0,00 ou 45,50 + 12,90"
                     className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
                   />
                 </div>

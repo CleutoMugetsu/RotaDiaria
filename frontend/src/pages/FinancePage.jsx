@@ -17,6 +17,7 @@ import {
   Receipt,
   EyeOff,
   BarChart3,
+  Upload,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { usePrivacy } from '../context/PrivacyContext';
@@ -24,6 +25,7 @@ import CardInvoiceModal from '../components/CardInvoiceModal';
 import CashFlowTable from '../components/CashFlowTable';
 import TransactionModal from '../components/TransactionModal';
 import FinanceAnalyticsPanel, { DeltaBadge } from '../components/FinanceAnalyticsPanel';
+import OfxImportModal from '../components/OfxImportModal';
 import {
   ACCOUNT_TYPES,
   ACCOUNT_TYPE_LABELS,
@@ -86,6 +88,7 @@ export default function FinancePage({
   const [accountModal, setAccountModal] = useState({ open: false, item: null });
   const [cardModal, setCardModal] = useState({ open: false, item: null });
   const [invoiceModalCard, setInvoiceModalCard] = useState(null);
+  const [ofxModalOpen, setOfxModalOpen] = useState(false);
 
   const financeCategories = useMemo(
     () => categories.filter((c) => c.type === 'finance' || c.type === 'both'),
@@ -190,6 +193,14 @@ export default function FinancePage({
           >
             <ArrowLeftRight className="h-4 w-4" />
             Transferência
+          </button>
+          <button
+            type="button"
+            onClick={() => setOfxModalOpen(true)}
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-indigo-500 dark:hover:text-indigo-300 sm:flex-none"
+          >
+            <Upload className="h-4 w-4" />
+            Importar OFX
           </button>
         </div>
       </div>
@@ -604,6 +615,20 @@ export default function FinancePage({
           accounts={accounts}
           onClose={() => setInvoiceModalCard(null)}
           onChanged={async () => {
+            await load();
+            onFinanceChanged?.();
+          }}
+        />
+      )}
+
+      {ofxModalOpen && (
+        <OfxImportModal
+          accounts={accounts}
+          creditCards={creditCards}
+          categories={financeCategories}
+          onClose={() => setOfxModalOpen(false)}
+          onImported={async () => {
+            setOfxModalOpen(false);
             await load();
             onFinanceChanged?.();
           }}

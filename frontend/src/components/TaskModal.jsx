@@ -20,6 +20,8 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { parseCurrencyInput } from '../lib/calculator';
+import CurrencyCalculatorInput from './CurrencyCalculatorInput';
 import {
   PRIORITY_LIST,
   STATUS_LIST,
@@ -236,7 +238,11 @@ export default function TaskModal({
       return;
     }
 
-    const numericAmount = form.amount !== '' ? Number(form.amount) : null;
+    const numericAmount = form.amount !== '' ? parseCurrencyInput(form.amount) : null;
+    if (form.amount !== '' && (!Number.isFinite(numericAmount) || numericAmount < 0)) {
+      setError('Informe um valor válido.');
+      return;
+    }
     const payload = {
       title: form.title.trim(),
       description: form.description.trim(),
@@ -847,13 +853,10 @@ export default function TaskModal({
                   <label className="mb-1 block text-xs text-slate-600 dark:text-slate-300">
                     Valor (R$)
                   </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
+                  <CurrencyCalculatorInput
                     value={form.amount}
-                    onChange={(e) => setForm((p) => ({ ...p, amount: e.target.value }))}
-                    placeholder="0,00"
+                    onChange={(nextVal) => setForm((p) => ({ ...p, amount: nextVal }))}
+                    placeholder="0,00 ou 45,50 + 12,90"
                     className="w-full rounded-xl border border-amber-300/80 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-amber-500 dark:border-amber-700/60 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
@@ -893,7 +896,7 @@ export default function TaskModal({
                 )}
               </div>
 
-              {Number(form.amount) > 0 && (
+              {parseCurrencyInput(form.amount) > 0 && (
                 <div className="space-y-2.5 border-t border-amber-300/40 pt-3 dark:border-amber-700/30">
                   <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
                     <input

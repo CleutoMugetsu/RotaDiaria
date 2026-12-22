@@ -203,6 +203,41 @@ export const api = {
   deleteBudget: (id) => request(`/budgets/${id}`, { method: 'DELETE' }),
   getFinanceAnalytics: (month) => request(`/finance/analytics${buildQuery({ month })}`),
 
+  // Finance: OFX Import
+  previewOfxFile: async (file) => {
+    const token = getAuthToken();
+    const formData = new FormData();
+    formData.append('file', file);
+
+    const response = await fetch(`${API_BASE}/finance/ofx/preview`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+
+    const text = await response.text();
+    let data = null;
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = null;
+      }
+    }
+
+    if (response.status === 401 && unauthorizedHandler) {
+      unauthorizedHandler();
+    }
+
+    if (!response.ok) {
+      throw new Error(data?.error || `Erro ao ler arquivo OFX (${response.status}).`);
+    }
+
+    return data;
+  },
+  commitOfxImport: (payload) =>
+    request('/finance/ofx/commit', { method: 'POST', body: payload }),
+
   // Finance: Accounts
   getAccounts: () => request('/accounts'),
   createAccount: (payload) => request('/accounts', { method: 'POST', body: payload }),

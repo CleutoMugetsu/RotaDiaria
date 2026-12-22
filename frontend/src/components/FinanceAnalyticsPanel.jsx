@@ -16,6 +16,8 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { parseCurrencyInput } from '../lib/calculator';
+import CurrencyCalculatorInput from './CurrencyCalculatorInput';
 import { usePrivacy } from '../context/PrivacyContext';
 import {
   formatMonthLabel,
@@ -333,7 +335,7 @@ function BudgetModal({ item, month, categories, onClose, onSaved }) {
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
-    const num = Number(amount);
+    const num = parseCurrencyInput(amount);
     if (!categoryId) {
       setError('Selecione uma categoria.');
       return;
@@ -423,15 +425,12 @@ function BudgetModal({ item, month, categories, onClose, onSaved }) {
             >
               Teto Mensal (R$)
             </label>
-            <input
+            <CurrencyCalculatorInput
               id="budget-amount"
               name="amount"
-              type="number"
-              min="0"
-              step="0.01"
               value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              placeholder="0,00"
+              onChange={setAmount}
+              placeholder="0,00 ou 500 + 250"
               className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
               autoFocus
             />
