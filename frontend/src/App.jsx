@@ -152,6 +152,10 @@ export default function App() {
       setActivePage('routine');
       return;
     }
+    if (target === 'finances') {
+      setActivePage('accounts');
+      return;
+    }
     if (target === 'categories') {
       setSettingsTab('categories');
       setActivePage('settings');
@@ -191,11 +195,17 @@ export default function App() {
     }
   }
 
-  function handleOpenTransactionFocus(tx) {
-    const month = tx?.date ? String(tx.date).slice(0, 7) : null;
+  function handleOpenTransactionFocus(txOrFilter) {
+    const month = txOrFilter?.month
+      ? String(txOrFilter.month).slice(0, 7)
+      : txOrFilter?.date
+      ? String(txOrFilter.date).slice(0, 7)
+      : null;
     setTransactionFocus({
       month,
-      search: tx?.description || '',
+      search: txOrFilter?.search ?? txOrFilter?.description ?? '',
+      type: txOrFilter?.type ?? '',
+      source: txOrFilter?.source ?? '',
       nonce: Date.now(),
     });
     setActivePage('transactions');
@@ -206,7 +216,7 @@ export default function App() {
       month: inv?.period || null,
       nonce: Date.now(),
     });
-    setActivePage('finances');
+    setActivePage('cards');
   }
 
   if (authLoading) {
@@ -245,6 +255,7 @@ export default function App() {
             refreshKey={refreshKey}
             onFinanceChanged={handleDataChanged}
             onNavigate={navigateTo}
+            onNavigateTransactions={handleOpenTransactionFocus}
           />
         );
       case 'transactions':
@@ -259,13 +270,31 @@ export default function App() {
             onNavigateTickets={() => navigateTo('tickets')}
           />
         );
+      case 'accounts':
       case 'finances':
         return (
           <AccountsCardsPage
+            view="accounts"
             accounts={accounts}
+            creditCards={creditCards}
+            categories={categories}
             refreshKey={refreshKey}
             focusMonth={financesFocusMonth}
             onFinanceChanged={handleDataChanged}
+            onNavigateTransactions={handleOpenTransactionFocus}
+          />
+        );
+      case 'cards':
+        return (
+          <AccountsCardsPage
+            view="cards"
+            accounts={accounts}
+            creditCards={creditCards}
+            categories={categories}
+            refreshKey={refreshKey}
+            focusMonth={financesFocusMonth}
+            onFinanceChanged={handleDataChanged}
+            onNavigateTransactions={handleOpenTransactionFocus}
           />
         );
       case 'wishlist':

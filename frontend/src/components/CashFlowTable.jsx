@@ -8,6 +8,7 @@ import {
   Clock,
   CreditCard,
   Download,
+  Filter,
   Layers,
   Pencil,
   Plus,
@@ -72,6 +73,7 @@ export default function CashFlowTable({
   creditCards,
   filters,
   onFiltersChange,
+  toolbarLeftSlot = null,
   onEdit,
   onAddNew,
   onChanged,
@@ -81,6 +83,9 @@ export default function CashFlowTable({
   const { maskCurrency } = usePrivacy();
   const [visibleCols, setVisibleCols] = useState(loadVisibleCols);
   const [colMenuOpen, setColMenuOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(() =>
+    Boolean(filters.type || filters.status || filters.condition || filters.source)
+  );
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [page, setPage] = useState(1);
   const [batchBusy, setBatchBusy] = useState(false);
@@ -408,151 +413,269 @@ export default function CashFlowTable({
     );
   }
 
-  return (
-    <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-      {/* Header + Column gear & Export CSV */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-base font-semibold">
-            Fluxo de Caixa ({transactions.length})
-          </h2>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Agrupado por data • clique em um lançamento para editar.
-          </p>
-        </div>
+  // Auto-open filters panel if navigated with pre-applied filter (e.g. account statement or KPI shortcut)
+  useEffect(() => {
+    if (filters.type || filters.status || filters.condition || filters.source) {
+      setFiltersOpen(true);
+    }
+  }, [filters.type, filters.status, filters.condition, filters.source]);
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Column Visibility Gear */}
-          <div className="relative" ref={colMenuRef}>
+  const activeFiltersCount = [
+    filters.type,
+    filters.status,
+    filters.condition,
+    filters.source,
+  ].filter(Boolean).length;
+
+  return (
+    <div className="space-y-4">
+      {/* Unified ContaSilva Top Toolbar */}
+      {toolbarLeftSlot && (
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          {toolbarLeftSlot}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[180px] flex-1 sm:w-56 sm:flex-none">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={filters.search}
+                onChange={(e) => onFiltersChange({ ...filters, search: e.target.value })}
+                placeholder="Buscar..."
+                aria-label="Buscar lançamento"
+                className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-8 pr-3 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900"
+              />
+            </div>
+
             <button
               type="button"
-              onClick={() => setColMenuOpen((o) => !o)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
-              aria-expanded={colMenuOpen}
-              aria-haspopup="menu"
-              title="Exibir ou ocultar colunas"
+              onClick={() => setFiltersOpen((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                filtersOpen || activeFiltersCount > 0
+                  ? 'border-indigo-400 bg-indigo-50 text-indigo-700 dark:border-indigo-500/60 dark:bg-indigo-500/15 dark:text-indigo-300'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+              }`}
             >
-              <Settings2 className="h-3.5 w-3.5" />
-              Colunas
+              <Filter className="h-3.5 w-3.5" />
+              Filtros
+              {activeFiltersCount > 0 && (
+                <span className="rounded-full bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                  {activeFiltersCount}
+                </span>
+              )}
             </button>
 
-            {colMenuOpen && (
-              <div
-                role="menu"
-                className="absolute right-0 z-30 mt-2 w-56 rounded-xl border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+            <a
+              href={csvUrl}
+              download={`rotina-lancamentos-${month}.csv`}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Exportar
+            </a>
+
+            {/* Column Visibility Gear */}
+            <div className="relative" ref={colMenuRef}>
+              <button
+                type="button"
+                onClick={() => setColMenuOpen((o) => !o)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                aria-expanded={colMenuOpen}
+                aria-haspopup="menu"
+                title="Exibir ou ocultar colunas"
               >
-                <p className="px-2 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  Colunas visíveis
-                </p>
-                <div className="space-y-0.5">
-                  {TOGGLEABLE_COLUMNS.map((col) => (
-                    <label
-                      key={col.key}
-                      className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                <Settings2 className="h-3.5 w-3.5" />
+                Colunas
+              </button>
+
+              {colMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 z-30 mt-2 w-56 rounded-xl border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <p className="px-2 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Colunas visíveis
+                  </p>
+                  <div className="space-y-0.5">
+                    {TOGGLEABLE_COLUMNS.map((col) => (
+                      <label
+                        key={col.key}
+                        className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(visibleCols[col.key])}
+                          onChange={() => toggleCol(col.key)}
+                          className="h-3.5 w-3.5 rounded border-slate-400 text-indigo-600 focus:ring-indigo-500"
+                        />
+                        <span>{col.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                  <div className="mt-2 border-t border-slate-200 pt-2 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleCols(DEFAULT_VISIBLE_COLS)}
+                      className="w-full rounded-lg px-2 py-1 text-center text-[11px] font-semibold text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/50"
                     >
-                      <input
-                        type="checkbox"
-                        checked={Boolean(visibleCols[col.key])}
-                        onChange={() => toggleCol(col.key)}
-                        className="h-3.5 w-3.5 rounded border-slate-400 text-indigo-600 focus:ring-indigo-500"
-                      />
-                      <span>{col.label}</span>
-                    </label>
-                  ))}
+                      Restaurar padrão
+                    </button>
+                  </div>
                 </div>
-                <div className="mt-2 border-t border-slate-200 pt-2 dark:border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => setVisibleCols(DEFAULT_VISIBLE_COLS)}
-                    className="w-full rounded-lg px-2 py-1 text-center text-[11px] font-semibold text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/50"
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        {/* Legacy internal header only when toolbarLeftSlot is not used */}
+        {!toolbarLeftSlot && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-semibold">
+                Fluxo de Caixa ({transactions.length})
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Agrupado por data • clique em um lançamento para editar.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative" ref={colMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setColMenuOpen((o) => !o)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
+                  aria-expanded={colMenuOpen}
+                  aria-haspopup="menu"
+                  title="Exibir ou ocultar colunas"
+                >
+                  <Settings2 className="h-3.5 w-3.5" />
+                  Colunas
+                </button>
+
+                {colMenuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 z-30 mt-2 w-56 rounded-xl border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-700 dark:bg-slate-900"
                   >
-                    Restaurar padrão
-                  </button>
-                </div>
+                    <p className="px-2 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      Colunas visíveis
+                    </p>
+                    <div className="space-y-0.5">
+                      {TOGGLEABLE_COLUMNS.map((col) => (
+                        <label
+                          key={col.key}
+                          className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={Boolean(visibleCols[col.key])}
+                            onChange={() => toggleCol(col.key)}
+                            className="h-3.5 w-3.5 rounded border-slate-400 text-indigo-600 focus:ring-indigo-500"
+                          />
+                          <span>{col.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                    <div className="mt-2 border-t border-slate-200 pt-2 dark:border-slate-800">
+                      <button
+                        type="button"
+                        onClick={() => setVisibleCols(DEFAULT_VISIBLE_COLS)}
+                        className="w-full rounded-lg px-2 py-1 text-center text-[11px] font-semibold text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/50"
+                      >
+                        Restaurar padrão
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <a
+                href={csvUrl}
+                download={`rotina-lancamentos-${month}.csv`}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Exportar CSV
+              </a>
+            </div>
+          </div>
+        )}
+
+        {/* Expandable Filters */}
+        {(!toolbarLeftSlot || filtersOpen) && (
+          <div className={`grid grid-cols-1 gap-2.5 sm:grid-cols-2 ${toolbarLeftSlot ? 'lg:grid-cols-4' : 'lg:grid-cols-5'}`}>
+            {!toolbarLeftSlot && (
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={filters.search}
+                  onChange={(e) => onFiltersChange({ ...filters, search: e.target.value })}
+                  placeholder="Buscar lançamento..."
+                  aria-label="Buscar lançamento"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
+                />
               </div>
             )}
+
+            <select
+              value={filters.type}
+              onChange={(e) => onFiltersChange({ ...filters, type: e.target.value })}
+              aria-label="Filtrar por tipo"
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="">Todos os tipos</option>
+              <option value="income">Receitas</option>
+              <option value="expense">Despesas</option>
+              <option value="transfer">Transferências</option>
+            </select>
+
+            <select
+              value={filters.status}
+              onChange={(e) => onFiltersChange({ ...filters, status: e.target.value })}
+              aria-label="Filtrar por status"
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="">Pagos e Pendentes</option>
+              <option value="pending">Pendentes</option>
+              <option value="paid">Pagos / Recebidos</option>
+            </select>
+
+            <select
+              value={filters.condition}
+              onChange={(e) => onFiltersChange({ ...filters, condition: e.target.value })}
+              aria-label="Filtrar por condição"
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="">Todas condições</option>
+              <option value="spot">À vista</option>
+              <option value="installment">Parcelado</option>
+              <option value="recurring">Recorrente</option>
+            </select>
+
+            <select
+              value={filters.source}
+              onChange={(e) => onFiltersChange({ ...filters, source: e.target.value })}
+              aria-label="Filtrar por conta ou cartão"
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="">Todas contas / cartões</option>
+              {accounts.map((a) => (
+                <option key={`acc-${a.id}`} value={`acc:${a.id}`}>
+                  Conta: {a.name}
+                </option>
+              ))}
+              {creditCards.map((c) => (
+                <option key={`card-${c.id}`} value={`card:${c.id}`}>
+                  Cartão: {c.name}
+                </option>
+              ))}
+            </select>
           </div>
-
-          {/* Export CSV */}
-          <a
-            href={csvUrl}
-            download={`rotina-lancamentos-${month}.csv`}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Exportar CSV
-          </a>
-        </div>
-      </div>
-
-      {/* Filters */}
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            value={filters.search}
-            onChange={(e) => onFiltersChange({ ...filters, search: e.target.value })}
-            placeholder="Buscar lançamento..."
-            aria-label="Buscar lançamento"
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
-          />
-        </div>
-
-        <select
-          value={filters.type}
-          onChange={(e) => onFiltersChange({ ...filters, type: e.target.value })}
-          aria-label="Filtrar por tipo"
-          className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
-        >
-          <option value="">Todos os tipos</option>
-          <option value="income">Receitas</option>
-          <option value="expense">Despesas</option>
-          <option value="transfer">Transferências</option>
-        </select>
-
-        <select
-          value={filters.status}
-          onChange={(e) => onFiltersChange({ ...filters, status: e.target.value })}
-          aria-label="Filtrar por status"
-          className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
-        >
-          <option value="">Pagos e Pendentes</option>
-          <option value="pending">Pendentes</option>
-          <option value="paid">Pagos / Recebidos</option>
-        </select>
-
-        <select
-          value={filters.condition}
-          onChange={(e) => onFiltersChange({ ...filters, condition: e.target.value })}
-          aria-label="Filtrar por condição"
-          className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
-        >
-          <option value="">Todas condições</option>
-          <option value="spot">À vista</option>
-          <option value="installment">Parcelado</option>
-          <option value="recurring">Recorrente</option>
-        </select>
-
-        <select
-          value={filters.source}
-          onChange={(e) => onFiltersChange({ ...filters, source: e.target.value })}
-          aria-label="Filtrar por conta ou cartão"
-          className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
-        >
-          <option value="">Todas contas / cartões</option>
-          {accounts.map((a) => (
-            <option key={`acc-${a.id}`} value={`acc:${a.id}`}>
-              Conta: {a.name}
-            </option>
-          ))}
-          {creditCards.map((c) => (
-            <option key={`card-${c.id}`} value={`card:${c.id}`}>
-              Cartão: {c.name}
-            </option>
-          ))}
-        </select>
-      </div>
+        )}
 
       {/* Contextual Batch Action Bar */}
       {selectedIds.size > 0 && (
@@ -1015,5 +1138,6 @@ export default function CashFlowTable({
         />
       )}
     </section>
+    </div>
   );
 }

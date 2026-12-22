@@ -5,6 +5,7 @@ import {
   BarChart3,
   ArrowLeftRight,
   Landmark,
+  CreditCard,
   ShoppingBag,
   Plus,
   Menu,
@@ -28,7 +29,25 @@ const NAV_ITEMS = [
   { id: 'routine', label: 'Rotina', icon: CheckSquare },
   { id: 'finance', label: 'Financeiro', icon: BarChart3 },
   { id: 'transactions', label: 'Lançamentos', icon: ArrowLeftRight },
-  { id: 'finances', label: 'Finanças', icon: Landmark },
+  {
+    id: 'finances',
+    label: 'Finanças',
+    icon: Landmark,
+    children: [
+      {
+        id: 'accounts',
+        label: 'Contas',
+        description: 'Saldos e extratos bancários',
+        icon: Landmark,
+      },
+      {
+        id: 'cards',
+        label: 'Cartões de Crédito',
+        description: 'Faturas e limites dos seus cartões',
+        icon: CreditCard,
+      },
+    ],
+  },
   { id: 'wishlist', label: 'Compras Futuras', icon: ShoppingBag },
 ];
 
@@ -47,7 +66,9 @@ export default function Layout({
 }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [avatarOpen, setAvatarOpen] = useState(false);
+  const [financesOpen, setFinancesOpen] = useState(false);
   const avatarRef = useRef(null);
+  const financesRef = useRef(null);
   const { privacyMode, togglePrivacyMode } = usePrivacy();
 
   const isAdmin = user?.role === 'admin';
@@ -60,14 +81,20 @@ export default function Layout({
       : 'bg-amber-500 text-slate-950';
 
   useEffect(() => {
-    if (!avatarOpen) return undefined;
+    if (!avatarOpen && !financesOpen) return undefined;
     function handleOutside(e) {
-      if (avatarRef.current && !avatarRef.current.contains(e.target)) {
+      if (avatarOpen && avatarRef.current && !avatarRef.current.contains(e.target)) {
         setAvatarOpen(false);
+      }
+      if (financesOpen && financesRef.current && !financesRef.current.contains(e.target)) {
+        setFinancesOpen(false);
       }
     }
     function handleEsc(e) {
-      if (e.key === 'Escape') setAvatarOpen(false);
+      if (e.key === 'Escape') {
+        setAvatarOpen(false);
+        setFinancesOpen(false);
+      }
     }
     document.addEventListener('mousedown', handleOutside);
     window.addEventListener('keydown', handleEsc);
@@ -75,11 +102,12 @@ export default function Layout({
       document.removeEventListener('mousedown', handleOutside);
       window.removeEventListener('keydown', handleEsc);
     };
-  }, [avatarOpen]);
+  }, [avatarOpen, financesOpen]);
 
   function handleNavClick(id) {
     onNavigate(id);
     setMobileMenuOpen(false);
+    setFinancesOpen(false);
   }
 
   return (
@@ -112,6 +140,79 @@ export default function Layout({
             <nav className="hidden items-center gap-1 lg:flex" aria-label="Navegação principal">
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
+                if (item.children) {
+                  const childActive = item.children.some((c) => c.id === activePage);
+                  return (
+                    <div key={item.id} className="relative" ref={financesRef}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAvatarOpen(false);
+                          setFinancesOpen((v) => !v);
+                        }}
+                        aria-haspopup="menu"
+                        aria-expanded={financesOpen}
+                        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                          childActive || financesOpen
+                            ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300'
+                            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/80 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        <Icon className="h-3.5 w-3.5 shrink-0" />
+                        <span>{item.label}</span>
+                        <ChevronDown
+                          className={`h-3.5 w-3.5 shrink-0 transition-transform ${
+                            financesOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+
+                      {financesOpen && (
+                        <div
+                          role="menu"
+                          className="absolute left-0 z-50 mt-2 w-72 overflow-hidden rounded-2xl border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+                        >
+                          <div className="grid gap-0.5">
+                            {item.children.map((child) => {
+                              const ChildIcon = child.icon;
+                              const isChildActive = activePage === child.id;
+                              return (
+                                <button
+                                  key={child.id}
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => handleNavClick(child.id)}
+                                  className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition ${
+                                    isChildActive
+                                      ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-200'
+                                      : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+                                  }`}
+                                >
+                                  <span
+                                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                                      isChildActive
+                                        ? 'bg-indigo-600 text-white'
+                                        : 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400'
+                                    }`}
+                                  >
+                                    <ChildIcon className="h-4 w-4" />
+                                  </span>
+                                  <span className="flex min-w-0 flex-col">
+                                    <span className="text-xs font-semibold">{child.label}</span>
+                                    <span className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                                      {child.description}
+                                    </span>
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
                 const active = activePage === item.id;
                 return (
                   <button
@@ -193,7 +294,10 @@ export default function Layout({
               <div className="relative" ref={avatarRef}>
                 <button
                   type="button"
-                  onClick={() => setAvatarOpen((v) => !v)}
+                  onClick={() => {
+                    setFinancesOpen(false);
+                    setAvatarOpen((v) => !v);
+                  }}
                   className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-1 pr-2 transition hover:border-indigo-400 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-indigo-500/60"
                   aria-haspopup="menu"
                   aria-expanded={avatarOpen}
@@ -295,7 +399,29 @@ export default function Layout({
             aria-label="Menu mobile"
           >
             <div className="grid grid-cols-2 gap-1.5">
-              {NAV_ITEMS.map((item) => {
+              {NAV_ITEMS.flatMap((item) => {
+                if (item.children) {
+                  return item.children.map((child) => {
+                    const ChildIcon = child.icon;
+                    const active = activePage === child.id;
+                    return (
+                      <button
+                        key={child.id}
+                        type="button"
+                        onClick={() => handleNavClick(child.id)}
+                        className={`flex items-center gap-2 rounded-xl px-3 py-2.5 text-xs font-semibold transition ${
+                          active
+                            ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300'
+                            : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <ChildIcon className="h-4 w-4 shrink-0" />
+                        <span className="truncate">{child.label}</span>
+                      </button>
+                    );
+                  });
+                }
+
                 const Icon = item.icon;
                 const active = activePage === item.id;
                 return (

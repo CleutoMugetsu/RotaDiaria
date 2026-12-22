@@ -97,6 +97,45 @@ function computeSummary(userId) {
   };
 }
 
+function computeTotalsByCategory(userId, status) {
+  const where = ['fp.user_id = ?'];
+  const params = [userId];
+  if (status && status !== 'all' && VALID_STATUSES.has(status)) {
+    where.push('fp.status = ?');
+    params.push(status);
+  }
+
+  const rows = db
+    .prepare(`
+      SELECT
+        fp.category_id,
+        COALESCE(c.name, 'Sem categoria') AS category_name,
+        COALESCE(c.color, '#64748b') AS category_color,
+        COALESCE(SUM(fp.estimated_price), 0) AS total,
+        COUNT(*) AS count
+      FROM future_purchases fp
+      LEFT JOIN categories c ON c.id = fp.category_id AND c.user_id = fp.user_id
+      WHERE ${where.join(' AND ')}
+      GROUP BY fp.category_id, COALESCE(c.name, 'Sem categoria'), COALESCE(c.color, '#64748b')
+      ORDER BY total DESC, category_name ASC
+    `)
+    .all(...params);
+
+  const totalGeral = rows.reduce((sum, r) => sum + (Number(r.total) || 0), 0);
+
+  return rows.map((r) => {
+    const total = round2(r.total);
+    return {
+      category_id: r.category_id ?? null,
+      category_name: r.category_name,
+      category_color: r.category_color,
+      total,
+      count: Number(r.count) || 0,
+      percentage: totalGeral > 0 ? Math.round((total / totalGeral) * 100) : 0,
+    };
+  });
+}
+
 // GET /api/future-purchases
 router.get('/', (req, res) => {
   const uid = req.userId;
@@ -134,7 +173,9 @@ router.get('/', (req, res) => {
   }
 
   let orderBy = 'fp.created_at DESC, fp.id DESC';
-  if (sort === 'price_asc') {
+  if (sort === 'oldest') {
+    orderBy = 'fp.created_at ASC, fp.id ASC';
+  } else if (sort === 'price_asc') {
     orderBy = 'fp.estimated_price ASC, fp.id DESC';
   } else if (sort === 'price_desc') {
     orderBy = 'fp.estimated_price DESC, fp.id DESC';
@@ -153,6 +194,7 @@ router.get('/', (req, res) => {
   return res.json({
     items,
     summary: computeSummary(uid),
+    totals_by_category: computeTotalsByCategory(uid, status),
   });
 });
 

@@ -126,6 +126,7 @@ export function DeleteScopeModal({ item, onClose, onConfirm, busy = false }) {
 export default function TransactionModal({
   item,
   defaultType = 'expense',
+  defaultOriginAccountId = null,
   defaultDate,
   categories,
   accounts,
@@ -142,14 +143,24 @@ export default function TransactionModal({
     ? `card:${item.credit_card_id}`
     : item?.account_id
     ? `acc:${item.account_id}`
+    : defaultOriginAccountId
+    ? `acc:${defaultOriginAccountId}`
     : accounts[0]
     ? `acc:${accounts[0].id}`
     : '';
 
+  const initialOriginId = item?.account_id
+    ? String(item.account_id)
+    : defaultOriginAccountId
+    ? String(defaultOriginAccountId)
+    : accounts[0]
+    ? String(accounts[0].id)
+    : '';
+
   const defaultTransferDest = item?.transfer_account_id
     ? String(item.transfer_account_id)
-    : accounts.find((a) => `acc:${a.id}` !== defaultSource)?.id
-    ? String(accounts.find((a) => `acc:${a.id}` !== defaultSource).id)
+    : accounts.find((a) => String(a.id) !== initialOriginId)?.id
+    ? String(accounts.find((a) => String(a.id) !== initialOriginId).id)
     : '';
 
   const [form, setForm] = useState({
@@ -160,11 +171,7 @@ export default function TransactionModal({
     date: initialDate,
     status: item?.status || (initialType === 'transfer' ? 'paid' : 'pending'),
     source: defaultSource,
-    origin_account_id: item?.account_id
-      ? String(item.account_id)
-      : accounts[0]
-      ? String(accounts[0].id)
-      : '',
+    origin_account_id: initialOriginId,
     transfer_account_id: defaultTransferDest,
     payment_method:
       item?.payment_method ||
