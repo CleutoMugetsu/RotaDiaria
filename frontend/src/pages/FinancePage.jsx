@@ -39,6 +39,7 @@ export default function FinancePage({
   accounts,
   creditCards,
   refreshKey,
+  focusTarget = null,
   onFinanceChanged,
   onNavigateTickets,
 }) {
@@ -58,6 +59,21 @@ export default function FinancePage({
     condition: '',
     source: '', // 'acc:id' | 'card:id'
   });
+
+  useEffect(() => {
+    if (!focusTarget?.nonce) return;
+    if (focusTarget.month && /^\d{4}-\d{2}$/.test(focusTarget.month)) {
+      setMonth(focusTarget.month);
+    }
+    setFilters((prev) => ({
+      ...prev,
+      search: focusTarget.search ?? '',
+      type: '',
+      status: '',
+      condition: '',
+      source: '',
+    }));
+  }, [focusTarget]);
 
   // Modals
   const [txModal, setTxModal] = useState({ open: false, item: null, defaultType: 'expense' });

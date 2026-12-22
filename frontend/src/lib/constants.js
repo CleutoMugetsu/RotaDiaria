@@ -342,3 +342,11 @@ export function getInitials(text) {
   if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
   return (words[0][0] + words[1][0]).toUpperCase();
 }
+
+export function formatFileSize(bytes) {
+  const num = Number(bytes);
+  if (!Number.isFinite(num) || num <= 0) return '0 B';
+  if (num < 1024) return `${Math.round(num)} B`;
+  if (num < 1024 * 1024) return `${(num / 1024).toFixed(1).replace('.', ',')} KB`;
+  return `${(num / (1024 * 1024)).toFixed(2).replace('.', ',')} MB`;
+}

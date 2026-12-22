@@ -126,6 +126,75 @@ export const api = {
   deleteTaskComment: (taskId, commentId) =>
     request(`/tasks/${taskId}/comments/${commentId}`, { method: 'DELETE' }),
 
+  // Task Attachments
+  getTaskAttachments: (taskId) => request(`/tasks/${taskId}/attachments`),
+  uploadTaskAttachment: async (taskId, file) => {
+    const token = getAuthToken();
+    const formData = new FormData();
+    formData.append('file', file);
+
+    const response = await fetch(`${API_BASE}/tasks/${taskId}/attachments`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+
+    const text = await response.text();
+    let data = null;
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = null;
+      }
+    }
+
+    if (response.status === 401 && unauthorizedHandler) {
+      unauthorizedHandler();
+    }
+
+    if (!response.ok) {
+      throw new Error(data?.error || `Erro no upload (${response.status}).`);
+    }
+
+    return data;
+  },
+  deleteAttachment: (id) => request(`/attachments/${id}`, { method: 'DELETE' }),
+  fetchAttachmentBlob: async (id, { inline = false } = {}) => {
+    const token = getAuthToken();
+    const response = await fetch(
+      `${API_BASE}/attachments/${id}/download${inline ? '?inline=1' : ''}`,
+      {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      }
+    );
+
+    if (response.status === 401 && unauthorizedHandler) {
+      unauthorizedHandler();
+    }
+
+    if (!response.ok) {
+      let message = `Erro ao carregar anexo (${response.status}).`;
+      try {
+        const errData = await response.json();
+        if (errData?.error) message = errData.error;
+      } catch {
+        // ignore JSON parse error
+      }
+      throw new Error(message);
+    }
+
+    const blob = await response.blob();
+    return {
+      blob,
+      contentType: response.headers.get('content-type') || blob.type || 'application/octet-stream',
+    };
+  },
+
+  // Global Search & Notifications
+  searchGlobal: (q, limit = 8) => request(`/search${buildQuery({ q, limit })}`),
+  getNotificationsSummary: (date) => request(`/notifications/summary${buildQuery({ date })}`),
+
   // Finance: Accounts
   getAccounts: () => request('/accounts'),
   createAccount: (payload) => request('/accounts', { method: 'POST', body: payload }),

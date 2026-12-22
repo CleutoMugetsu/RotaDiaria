@@ -9,6 +9,7 @@ import {
   ArrowRight,
   ArrowLeft,
   MessageSquare,
+  Paperclip,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { usePrivacy } from '../context/PrivacyContext';
@@ -255,6 +256,12 @@ export default function TicketsPage({
                             {task.comments_count}
                           </span>
                         )}
+                        {task.attachments_count > 0 && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-300">
+                            <Paperclip className="h-2.5 w-2.5" />
+                            {task.attachments_count}
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center justify-between gap-2 pt-1">
                         <span
@@ -320,6 +327,15 @@ export default function TicketsPage({
                                 >
                                   <MessageSquare className="h-2.5 w-2.5" />
                                   {task.comments_count}
+                                </span>
+                              )}
+                              {task.attachments_count > 0 && (
+                                <span
+                                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-300"
+                                  title={`${task.attachments_count} anexo(s)`}
+                                >
+                                  <Paperclip className="h-2.5 w-2.5" />
+                                  {task.attachments_count}
                                 </span>
                               )}
                             </div>
@@ -472,6 +488,15 @@ export default function TicketsPage({
                                 >
                                   <MessageSquare className="h-3 w-3" />
                                   {task.comments_count}
+                                </span>
+                              )}
+                              {task.attachments_count > 0 && (
+                                <span
+                                  className="inline-flex items-center gap-1 text-[11px] text-slate-400"
+                                  title={`${task.attachments_count} anexo(s)`}
+                                >
+                                  <Paperclip className="h-3 w-3" />
+                                  {task.attachments_count}
                                 </span>
                               )}
                             </div>

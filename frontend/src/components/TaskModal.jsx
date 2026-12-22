@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   X,
   Trash2,
@@ -10,13 +10,26 @@ import {
   Repeat,
   Wallet,
   Link2,
+  Paperclip,
+  Upload,
+  Download,
+  Eye,
+  FileText,
+  Image as ImageIcon,
+  Loader2,
+  ExternalLink,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import {
   PRIORITY_LIST,
   STATUS_LIST,
+  formatFileSize,
   isPaymentCategoryOrType,
 } from '../lib/constants';
+
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const PREVIEWABLE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'application/pdf']);
+const ACCEPTED_EXTENSIONS = '.png,.jpg,.jpeg,.webp,.pdf,.txt,.csv,.docx,.xlsx';
 
 const EMPTY_FORM = {
   title: '',
@@ -78,7 +91,23 @@ export default function TaskModal({
   const [newComment, setNewComment] = useState('');
   const [sendingComment, setSendingComment] = useState(false);
 
+  // Attachments state
+  const [attachments, setAttachments] = useState([]);
+  const [loadingAttachments, setLoadingAttachments] = useState(false);
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
+  const [busyAttachmentId, setBusyAttachmentId] = useState(null);
+  const [preview, setPreview] = useState(null); // { attachment, url, mimeType }
+  const fileInputRef = useRef(null);
+
   const isEditing = Boolean(initialTask?.id);
+
+  const closePreview = useCallback(() => {
+    setPreview((curr) => {
+      if (curr?.url) URL.revokeObjectURL(curr.url);
+      return null;
+    });
+  }, []);
 
   const loadComments = useCallback(async (taskId) => {
     try {
@@ -92,14 +121,31 @@ export default function TaskModal({
     }
   }, []);
 
+  const loadAttachments = useCallback(async (taskId) => {
+    try {
+      setLoadingAttachments(true);
+      const list = await api.getTaskAttachments(taskId);
+      setAttachments(list || []);
+    } catch (err) {
+      setError(err.message || 'Erro ao carregar anexos.');
+    } finally {
+      setLoadingAttachments(false);
+    }
+  }, []);
+
   const initialTaskId = initialTask?.id ?? null;
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      closePreview();
+      return;
+    }
     setError('');
     setConfirmDelete(false);
     setActiveTab('details');
     setNewComment('');
+    setDragActive(false);
+    closePreview();
 
     if (initialTask) {
       setForm({
@@ -125,9 +171,11 @@ export default function TaskModal({
         finance_source: accounts[0] ? `acc:${accounts[0].id}` : '',
       });
       loadComments(initialTask.id);
+      loadAttachments(initialTask.id);
     } else {
       const defaultCategory = defaults?.category || categories[0]?.name || 'Casa';
       setComments([]);
+      setAttachments([]);
       setForm({
         ...EMPTY_FORM,
         category: defaultCategory,
@@ -142,14 +190,22 @@ export default function TaskModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, initialTaskId]);
 
+  useEffect(() => () => closePreview(), [closePreview]);
+
   useEffect(() => {
     if (!isOpen) return;
     const handleEsc = (e) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (preview) {
+          closePreview();
+        } else {
+          onClose();
+        }
+      }
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, preview, closePreview]);
 
   if (!isOpen) return null;
 
@@ -263,6 +319,89 @@ export default function TaskModal({
     }
   }
 
+  async function handleUploadFiles(fileList) {
+    if (!isEditing || !fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
+    setError('');
+
+    try {
+      setUploadingFile(true);
+      let uploadedAny = false;
+      for (const file of files) {
+        if (file.size > MAX_UPLOAD_BYTES) {
+          setError(`"${file.name}" ultrapassa o limite de 10 MB.`);
+          continue;
+        }
+        const created = await api.uploadTaskAttachment(initialTask.id, file);
+        setAttachments((prev) => [created, ...prev]);
+        uploadedAny = true;
+      }
+      if (uploadedAny) {
+        onSaved?.(initialTask);
+      }
+    } catch (err) {
+      setError(err.message || 'Falha ao enviar anexo.');
+    } finally {
+      setUploadingFile(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  }
+
+  async function handlePreviewAttachment(att) {
+    setError('');
+    try {
+      setBusyAttachmentId(att.id);
+      const { blob, contentType } = await api.fetchAttachmentBlob(att.id, { inline: true });
+      const url = URL.createObjectURL(blob);
+      closePreview();
+      setPreview({
+        attachment: att,
+        url,
+        mimeType: contentType.split(';')[0].trim().toLowerCase(),
+      });
+    } catch (err) {
+      setError(err.message || 'Erro ao visualizar anexo.');
+    } finally {
+      setBusyAttachmentId(null);
+    }
+  }
+
+  async function handleDownloadAttachment(att) {
+    setError('');
+    try {
+      setBusyAttachmentId(att.id);
+      const { blob } = await api.fetchAttachmentBlob(att.id);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = att.original_name || 'anexo';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setError(err.message || 'Erro ao baixar anexo.');
+    } finally {
+      setBusyAttachmentId(null);
+    }
+  }
+
+  async function handleDeleteAttachment(att) {
+    if (!window.confirm(`Excluir o anexo "${att.original_name}"?`)) return;
+    setError('');
+    try {
+      setBusyAttachmentId(att.id);
+      await api.deleteAttachment(att.id);
+      setAttachments((prev) => prev.filter((item) => item.id !== att.id));
+      if (preview?.attachment?.id === att.id) closePreview();
+      onSaved?.(initialTask);
+    } catch (err) {
+      setError(err.message || 'Erro ao excluir anexo.');
+    } finally {
+      setBusyAttachmentId(null);
+    }
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
@@ -326,10 +465,188 @@ export default function TaskModal({
                 {comments.length}
               </span>
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('attachments')}
+              className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-xs font-semibold transition ${
+                activeTab === 'attachments'
+                  ? 'border-indigo-500 text-indigo-600 dark:text-indigo-400'
+                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              <Paperclip className="h-3.5 w-3.5" />
+              Anexos
+              <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                {attachments.length}
+              </span>
+            </button>
           </div>
         )}
 
-        {activeTab === 'comments' && isEditing ? (
+        {activeTab === 'attachments' && isEditing ? (
+          <div className="flex max-h-[75vh] flex-col">
+            <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
+              {error && (
+                <div className="flex items-center gap-2 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-sm text-red-700 dark:border-red-800/70 dark:bg-red-950/50 dark:text-red-300">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              {/* Upload Dropzone */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragActive(true);
+                }}
+                onDragLeave={() => setDragActive(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragActive(false);
+                  if (!uploadingFile) handleUploadFiles(e.dataTransfer.files);
+                }}
+                onClick={() => {
+                  if (!uploadingFile) fileInputRef.current?.click();
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if ((e.key === 'Enter' || e.key === ' ') && !uploadingFile) {
+                    e.preventDefault();
+                    fileInputRef.current?.click();
+                  }
+                }}
+                className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-4 py-7 text-center transition ${
+                  dragActive
+                    ? 'border-indigo-500 bg-indigo-500/10'
+                    : 'border-slate-300 bg-slate-50 hover:border-indigo-400 hover:bg-indigo-50/40 dark:border-slate-700 dark:bg-slate-950/50 dark:hover:border-indigo-500/60 dark:hover:bg-indigo-950/20'
+                }`}
+              >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept={ACCEPTED_EXTENSIONS}
+                  multiple
+                  className="hidden"
+                  onChange={(e) => handleUploadFiles(e.target.files)}
+                />
+                {uploadingFile ? (
+                  <>
+                    <Loader2 className="h-7 w-7 animate-spin text-indigo-500" />
+                    <p className="mt-2 text-sm font-semibold text-indigo-600 dark:text-indigo-400">
+                      Enviando arquivo(s)...
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <Upload className="h-7 w-7 text-slate-400" />
+                    <p className="mt-2 text-sm font-semibold text-slate-700 dark:text-slate-200">
+                      Clique ou arraste arquivos aqui
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                      PNG, JPG, WEBP, PDF, TXT, CSV, DOCX ou XLSX • Máx. 10 MB por arquivo
+                    </p>
+                  </>
+                )}
+              </div>
+
+              {/* Attachments List */}
+              {loadingAttachments ? (
+                <p className="py-6 text-center text-xs text-slate-500">
+                  Carregando anexos...
+                </p>
+              ) : attachments.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center dark:border-slate-700">
+                  <Paperclip className="mx-auto h-6 w-6 text-slate-400" />
+                  <p className="mt-2 text-sm font-medium text-slate-600 dark:text-slate-300">
+                    Nenhum anexo neste chamado
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    Envie comprovantes, orçamentos, notas fiscais ou fotos.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {attachments.map((att) => {
+                    const mimeBase = String(att.mime_type || '').toLowerCase().split(';')[0].trim();
+                    const canPreview = PREVIEWABLE_MIMES.has(mimeBase);
+                    const isImage = mimeBase.startsWith('image/');
+                    const isBusy = busyAttachmentId === att.id;
+                    return (
+                      <div
+                        key={att.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 dark:border-slate-800 dark:bg-slate-950/60"
+                      >
+                        <div className="flex min-w-0 flex-1 items-center gap-3">
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+                            {isImage ? (
+                              <ImageIcon className="h-4 w-4" />
+                            ) : (
+                              <FileText className="h-4 w-4" />
+                            )}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
+                              {att.original_name}
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {formatFileSize(att.size_bytes)} • {formatDateTime(att.created_at)}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1">
+                          {canPreview && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handlePreviewAttachment(att)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-indigo-400 hover:text-indigo-600 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-indigo-500 dark:hover:text-indigo-300"
+                              title="Visualizar anexo"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              Ver
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleDownloadAttachment(att)}
+                            className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-200 hover:text-slate-800 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                            title="Baixar anexo"
+                            aria-label={`Baixar ${att.original_name}`}
+                          >
+                            <Download className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleDeleteAttachment(att)}
+                            className="rounded-lg p-1.5 text-slate-500 transition hover:bg-red-100 hover:text-red-600 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-red-950/60 dark:hover:text-red-400"
+                            title="Excluir anexo"
+                            aria-label={`Excluir ${att.original_name}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="flex shrink-0 justify-end border-t border-slate-200 bg-slate-50/70 px-6 py-3.5 dark:border-slate-800 dark:bg-slate-950/40">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        ) : activeTab === 'comments' && isEditing ? (
           <div className="flex max-h-[75vh] flex-col">
             <div className="flex-1 space-y-3 overflow-y-auto px-6 py-5">
               {error && (
@@ -740,6 +1057,63 @@ export default function TaskModal({
           </form>
         )}
       </div>
+
+      {/* Inline authenticated preview overlay */}
+      {preview && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) closePreview();
+          }}
+        >
+          <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-800 px-5 py-3">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-slate-100">
+                  {preview.attachment.original_name}
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  {formatFileSize(preview.attachment.size_bytes)}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <a
+                  href={preview.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Abrir
+                </a>
+                <button
+                  type="button"
+                  onClick={closePreview}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                  aria-label="Fechar visualização"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-1 items-center justify-center overflow-auto bg-slate-950 p-4">
+              {preview.mimeType === 'application/pdf' ? (
+                <iframe
+                  src={preview.url}
+                  title={preview.attachment.original_name}
+                  className="h-[72vh] w-full rounded-lg border border-slate-800 bg-white"
+                />
+              ) : (
+                <img
+                  src={preview.url}
+                  alt={preview.attachment.original_name}
+                  className="max-h-[75vh] max-w-full rounded-lg object-contain"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

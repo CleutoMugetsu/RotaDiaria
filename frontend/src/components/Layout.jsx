@@ -17,6 +17,8 @@ import {
   Settings,
   Eye,
   EyeOff,
+  Search,
+  Bell,
 } from 'lucide-react';
 import { usePrivacy } from '../context/PrivacyContext';
 
@@ -34,6 +36,9 @@ export default function Layout({
   onNavigate,
   onNewRecord,
   onOpenBackup,
+  onOpenSearch,
+  onOpenNotifications,
+  notificationCounts,
   user,
   onLogout,
   darkMode,
@@ -48,6 +53,13 @@ export default function Layout({
     ? [...NAV_ITEMS, { id: 'settings', label: 'Configurações', icon: Settings }]
     : NAV_ITEMS;
   const currentNav = navItems.find((i) => i.id === activePage) || navItems[0];
+  const criticalCount = notificationCounts?.critical || 0;
+  const totalAlertCount = notificationCounts?.total || 0;
+  const badgeCount = criticalCount > 0 ? criticalCount : totalAlertCount;
+  const badgeClass =
+    criticalCount > 0
+      ? 'bg-red-500 text-white'
+      : 'bg-amber-500 text-slate-950';
 
   function handleNavClick(id) {
     onNavigate(id);
@@ -92,7 +104,7 @@ export default function Layout({
           </button>
         </div>
 
-        <div className="p-4">
+        <div className="space-y-2 p-4">
           <button
             type="button"
             onClick={() => {
@@ -103,6 +115,44 @@ export default function Layout({
           >
             <Plus className="h-4 w-4" />
             Novo Registro
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileOpen(false);
+              onOpenSearch?.();
+            }}
+            className="flex w-full items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-500 transition hover:border-indigo-400 hover:text-slate-800 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400 dark:hover:border-indigo-500/60 dark:hover:text-slate-200"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Search className="h-3.5 w-3.5" />
+              Buscar...
+            </span>
+            <kbd className="rounded border border-slate-300 bg-white px-1.5 py-0.5 font-sans text-[10px] font-semibold text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400">
+              Ctrl K
+            </kbd>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileOpen(false);
+              onOpenNotifications?.();
+            }}
+            className="flex w-full items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600 transition hover:border-indigo-400 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300 dark:hover:border-indigo-500/60 dark:hover:text-slate-100"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Bell className={`h-3.5 w-3.5 ${criticalCount > 0 ? 'text-red-500' : ''}`} />
+              Alertas
+            </span>
+            {badgeCount > 0 && (
+              <span
+                className={`inline-flex min-w-[20px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${badgeClass}`}
+              >
+                {badgeCount > 99 ? '99+' : badgeCount}
+              </span>
+            )}
           </button>
         </div>
 
@@ -210,6 +260,31 @@ export default function Layout({
             <span className="text-sm font-semibold">{currentNav.label}</span>
           </div>
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onOpenSearch}
+              className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              aria-label="Buscar (Ctrl+K)"
+              title="Buscar (Ctrl+K)"
+            >
+              <Search className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onOpenNotifications}
+              className="relative rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              aria-label="Alertas"
+              title="Alertas"
+            >
+              <Bell className={`h-4 w-4 ${criticalCount > 0 ? 'text-red-500' : ''}`} />
+              {badgeCount > 0 && (
+                <span
+                  className={`absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[9px] font-bold leading-none ${badgeClass}`}
+                >
+                  {badgeCount > 9 ? '9+' : badgeCount}
+                </span>
+              )}
+            </button>
             <button
               type="button"
               onClick={togglePrivacyMode}

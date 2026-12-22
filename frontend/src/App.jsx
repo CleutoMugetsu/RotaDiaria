@@ -4,6 +4,8 @@ import { useAuth } from './context/AuthContext';
 import Layout from './components/Layout';
 import TaskModal from './components/TaskModal';
 import BackupModal from './components/BackupModal';
+import GlobalSearchModal from './components/GlobalSearchModal';
+import NotificationsPopover from './components/NotificationsPopover';
 import AuthPage from './pages/AuthPage';
 import DashboardPage from './pages/DashboardPage';
 import RoutinesPage from './pages/RoutinesPage';
@@ -34,6 +36,11 @@ export default function App() {
     defaults: null,
   });
   const [backupModalOpen, setBackupModalOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notificationsSummary, setNotificationsSummary] = useState(null);
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [financeFocus, setFinanceFocus] = useState(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -61,6 +68,19 @@ export default function App() {
     }
   }, [user]);
 
+  const loadNotifications = useCallback(async () => {
+    if (!user) return;
+    try {
+      setNotificationsLoading(true);
+      const data = await api.getNotificationsSummary();
+      setNotificationsSummary(data || null);
+    } catch (err) {
+      console.error('Erro ao carregar alertas:', err);
+    } finally {
+      setNotificationsLoading(false);
+    }
+  }, [user]);
+
   useEffect(() => {
     if (user) {
       loadSharedData();
@@ -68,9 +88,65 @@ export default function App() {
       setCategories([]);
       setAccounts([]);
       setCreditCards([]);
+      setNotificationsSummary(null);
+      setSearchOpen(false);
+      setNotificationsOpen(false);
       setActivePage('dashboard');
     }
   }, [user, loadSharedData]);
+
+  useEffect(() => {
+    if (user) {
+      loadNotifications();
+    }
+  }, [user, refreshKey, loadNotifications]);
+
+  // Global Ctrl+K / Cmd+K shortcut for search
+  useEffect(() => {
+    if (!user) return undefined;
+    function handleKeyDown(e) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setNotificationsOpen(false);
+        setSearchOpen((prev) => !prev);
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [user]);
+
+  async function handleOpenTaskById(taskOrId) {
+    const id = typeof taskOrId === 'object' ? taskOrId?.id : taskOrId;
+    setActivePage('tickets');
+    if (!id) return;
+    try {
+      const fullTask = await api.getTask(id);
+      openEditTask(fullTask);
+    } catch {
+      if (typeof taskOrId === 'object' && taskOrId) {
+        openEditTask(taskOrId);
+      }
+    }
+  }
+
+  function handleOpenTransactionFocus(tx) {
+    const month = tx?.date ? String(tx.date).slice(0, 7) : null;
+    setFinanceFocus({
+      month,
+      search: tx?.description || '',
+      nonce: Date.now(),
+    });
+    setActivePage('finance');
+  }
+
+  function handleOpenInvoiceFocus(inv) {
+    setFinanceFocus({
+      month: inv?.period || null,
+      search: '',
+      nonce: Date.now(),
+    });
+    setActivePage('finance');
+  }
 
   function bumpRefresh() {
     setRefreshKey((k) => k + 1);
@@ -138,6 +214,7 @@ export default function App() {
             accounts={accounts}
             creditCards={creditCards}
             refreshKey={refreshKey}
+            focusTarget={financeFocus}
             onFinanceChanged={handleDataChanged}
             onNavigateTickets={() => setActivePage('tickets')}
           />
@@ -178,6 +255,16 @@ export default function App() {
       onNavigate={setActivePage}
       onNewRecord={() => openNewRecord()}
       onOpenBackup={() => setBackupModalOpen(true)}
+      onOpenSearch={() => {
+        setNotificationsOpen(false);
+        setSearchOpen(true);
+      }}
+      onOpenNotifications={() => {
+        setSearchOpen(false);
+        setNotificationsOpen(true);
+        loadNotifications();
+      }}
+      notificationCounts={notificationsSummary?.counts}
       user={user}
       onLogout={logout}
       darkMode={darkMode}
@@ -200,6 +287,26 @@ export default function App() {
         isOpen={backupModalOpen}
         onClose={() => setBackupModalOpen(false)}
         onRestored={handleDataChanged}
+      />
+
+      <GlobalSearchModal
+        isOpen={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        onSelectTask={handleOpenTaskById}
+        onSelectRoutine={() => setActivePage('routines')}
+        onSelectTransaction={handleOpenTransactionFocus}
+        onSelectCategory={() => setActivePage('categories')}
+      />
+
+      <NotificationsPopover
+        isOpen={notificationsOpen}
+        onClose={() => setNotificationsOpen(false)}
+        summary={notificationsSummary}
+        loading={notificationsLoading}
+        onRefresh={loadNotifications}
+        onSelectTask={handleOpenTaskById}
+        onSelectTransaction={handleOpenTransactionFocus}
+        onSelectInvoice={handleOpenInvoiceFocus}
       />
     </Layout>
   );
