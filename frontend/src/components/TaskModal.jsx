@@ -8,6 +8,8 @@ import {
   MessageSquare,
   Send,
   Repeat,
+  Wallet,
+  Link2,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import {
@@ -28,6 +30,9 @@ const EMPTY_FORM = {
   is_paid: false,
   is_recurring: false,
   recurrence_day: '',
+  generate_transaction: false,
+  transaction_type: 'expense',
+  finance_source: '',
 };
 
 function inferType(category) {
@@ -55,11 +60,13 @@ export default function TaskModal({
   onClose,
   onSaved,
   categories,
+  accounts = [],
+  creditCards = [],
   initialTask = null,
   defaults = null,
 }) {
   const [form, setForm] = useState(EMPTY_FORM);
-  const [activeTab, setActiveTab] = useState('details'); // 'details' | 'comments'
+  const [activeTab, setActiveTab] = useState('details');
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -111,6 +118,9 @@ export default function TaskModal({
           initialTask.recurrence_day !== null && initialTask.recurrence_day !== undefined
             ? String(initialTask.recurrence_day)
             : '',
+        generate_transaction: Boolean(initialTask.linked_transaction_id),
+        transaction_type: 'expense',
+        finance_source: accounts[0] ? `acc:${accounts[0].id}` : '',
       });
       loadComments(initialTask.id);
     } else {
@@ -123,9 +133,10 @@ export default function TaskModal({
         due_date: defaults?.due_date ? String(defaults.due_date).slice(0, 10) : '',
         priority: defaults?.priority ?? 3,
         status: defaults?.status || 'open',
+        finance_source: accounts[0] ? `acc:${accounts[0].id}` : '',
       });
     }
-  }, [isOpen, initialTask, defaults, categories, loadComments]);
+  }, [isOpen, initialTask, defaults, categories, accounts, loadComments]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -138,7 +149,7 @@ export default function TaskModal({
 
   if (!isOpen) return null;
 
-  const showPaymentFields = isPaymentCategoryOrType(form.category, form.type);
+  const isPayment = isPaymentCategoryOrType(form.category, form.type);
 
   function handleCategoryChange(nextCategory) {
     setForm((prev) => ({
@@ -165,21 +176,30 @@ export default function TaskModal({
       return;
     }
 
+    const numericAmount = form.amount !== '' ? Number(form.amount) : null;
     const payload = {
       title: form.title.trim(),
       description: form.description.trim(),
       category: form.category,
       type: form.type,
       priority: Number(form.priority),
-      status: showPaymentFields && form.is_paid ? 'done' : form.status,
+      status: isPayment && form.is_paid ? 'done' : form.status,
       due_date: form.due_date || null,
-      amount: showPaymentFields && form.amount !== '' ? Number(form.amount) : null,
-      is_paid: showPaymentFields ? Boolean(form.is_paid) : false,
-      is_recurring: showPaymentFields ? Boolean(form.is_recurring) : false,
+      amount: numericAmount,
+      is_paid: isPayment ? Boolean(form.is_paid) : false,
+      is_recurring: isPayment ? Boolean(form.is_recurring) : false,
       recurrence_day:
-        showPaymentFields && form.is_recurring && form.recurrence_day !== ''
+        isPayment && form.is_recurring && form.recurrence_day !== ''
           ? Number(form.recurrence_day)
           : null,
+      generate_transaction: Boolean(form.generate_transaction && numericAmount > 0),
+      transaction_type: form.transaction_type,
+      account_id: form.finance_source.startsWith('acc:')
+        ? Number(form.finance_source.slice(4))
+        : null,
+      credit_card_id: form.finance_source.startsWith('card:')
+        ? Number(form.finance_source.slice(5))
+        : null,
     };
 
     try {
@@ -252,9 +272,17 @@ export default function TaskModal({
             <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
               {isEditing ? 'Editar Registro' : 'Novo Registro'}
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {isEditing ? `ID #${initialTask.id}` : 'Chamado, data importante ou pagamento'}
-            </p>
+            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <span>
+                {isEditing ? `ID #${initialTask.id}` : 'Chamado, data importante ou pagamento'}
+              </span>
+              {initialTask?.linked_transaction_id && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                  <Link2 className="h-3 w-3" />
+                  Lançamento #{initialTask.linked_transaction_id}
+                </span>
+              )}
+            </div>
           </div>
           <button
             type="button"
@@ -457,7 +485,7 @@ export default function TaskModal({
                     setForm((p) => ({
                       ...p,
                       status: nextStatus,
-                      is_paid: showPaymentFields ? nextStatus === 'done' : p.is_paid,
+                      is_paid: isPayment ? nextStatus === 'done' : p.is_paid,
                     }));
                   }}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
@@ -483,26 +511,32 @@ export default function TaskModal({
               </div>
             </div>
 
-            {showPaymentFields && (
-              <div className="space-y-3.5 rounded-xl border border-amber-300/60 bg-amber-50/70 p-4 dark:border-amber-700/40 dark:bg-amber-950/25">
-                <p className="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
-                  Detalhes de Pagamento (opcional)
+            {/* Financeiro Integration (available for ANY task/ticket) */}
+            <div className="space-y-3.5 rounded-xl border border-amber-300/60 bg-amber-50/70 p-4 dark:border-amber-700/40 dark:bg-amber-950/20">
+              <div className="flex items-center justify-between">
+                <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+                  <Wallet className="h-3.5 w-3.5" />
+                  Integração Financeira (opcional)
                 </p>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs text-slate-600 dark:text-slate-300">
-                      Valor (R$)
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={form.amount}
-                      onChange={(e) => setForm((p) => ({ ...p, amount: e.target.value }))}
-                      placeholder="0,00"
-                      className="w-full rounded-xl border border-amber-300/80 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 dark:border-amber-700/60 dark:bg-slate-950 dark:text-slate-100"
-                    />
-                  </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs text-slate-600 dark:text-slate-300">
+                    Valor (R$)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={form.amount}
+                    onChange={(e) => setForm((p) => ({ ...p, amount: e.target.value }))}
+                    placeholder="0,00"
+                    className="w-full rounded-xl border border-amber-300/80 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-amber-500 dark:border-amber-700/60 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </div>
+
+                {isPayment && (
                   <div>
                     <label className="mb-1 block text-xs text-slate-600 dark:text-slate-300">
                       Situação
@@ -514,7 +548,7 @@ export default function TaskModal({
                         className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
                           !form.is_paid
                             ? 'border-amber-500 bg-amber-500 text-slate-950'
-                            : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
+                            : 'border-slate-300 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
                         }`}
                       >
                         <Clock className="h-3.5 w-3.5" />
@@ -526,7 +560,7 @@ export default function TaskModal({
                         className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
                           form.is_paid
                             ? 'border-emerald-500 bg-emerald-500 text-slate-950'
-                            : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
+                            : 'border-slate-300 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
                         }`}
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
@@ -534,8 +568,62 @@ export default function TaskModal({
                       </button>
                     </div>
                   </div>
-                </div>
+                )}
+              </div>
 
+              {Number(form.amount) > 0 && (
+                <div className="space-y-2.5 border-t border-amber-300/40 pt-3 dark:border-amber-700/30">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    <input
+                      type="checkbox"
+                      checked={form.generate_transaction}
+                      onChange={(e) =>
+                        setForm((p) => ({ ...p, generate_transaction: e.target.checked }))
+                      }
+                      className="h-4 w-4 rounded border-amber-400 text-indigo-500"
+                    />
+                    Gerar / atualizar lançamento no Financeiro
+                  </label>
+
+                  {form.generate_transaction && (
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      <select
+                        value={form.transaction_type}
+                        onChange={(e) =>
+                          setForm((p) => ({ ...p, transaction_type: e.target.value }))
+                        }
+                        className="rounded-xl border border-amber-300/80 bg-white px-3 py-2 text-xs outline-none dark:border-amber-700/60 dark:bg-slate-950"
+                      >
+                        <option value="expense">Despesa</option>
+                        <option value="income">Receita</option>
+                      </select>
+
+                      <select
+                        value={form.finance_source}
+                        onChange={(e) =>
+                          setForm((p) => ({ ...p, finance_source: e.target.value }))
+                        }
+                        className="rounded-xl border border-amber-300/80 bg-white px-3 py-2 text-xs outline-none dark:border-amber-700/60 dark:bg-slate-950"
+                      >
+                        <option value="">Sem conta/cartão</option>
+                        {accounts.map((a) => (
+                          <option key={`acc-${a.id}`} value={`acc:${a.id}`}>
+                            Conta: {a.name}
+                          </option>
+                        ))}
+                        {form.transaction_type === 'expense' &&
+                          creditCards.map((c) => (
+                            <option key={`card-${c.id}`} value={`card:${c.id}`}>
+                              Cartão: {c.name}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {isPayment && (
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-amber-300/40 pt-3 dark:border-amber-700/30">
                   <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200">
                     <input
@@ -551,7 +639,7 @@ export default function TaskModal({
                               : p.recurrence_day,
                         }))
                       }
-                      className="h-4 w-4 rounded border-amber-400 text-amber-500 focus:ring-amber-500"
+                      className="h-4 w-4 rounded border-amber-400 text-amber-500"
                     />
                     <Repeat className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
                     Pagamento recorrente mensal
@@ -571,13 +659,13 @@ export default function TaskModal({
                           setForm((p) => ({ ...p, recurrence_day: e.target.value }))
                         }
                         placeholder="10"
-                        className="w-16 rounded-lg border border-amber-300/80 bg-white px-2.5 py-1 text-center text-xs text-slate-900 outline-none focus:border-amber-500 dark:border-amber-700/60 dark:bg-slate-950 dark:text-slate-100"
+                        className="w-16 rounded-lg border border-amber-300/80 bg-white px-2.5 py-1 text-center text-xs outline-none dark:border-amber-700/60 dark:bg-slate-950"
                       />
                     </div>
                   )}
                 </div>
-              </div>
-            )}
+              )}
+            </div>
 
             <div>
               <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">

@@ -11,6 +11,12 @@ import {
   Dumbbell,
   ShoppingCart,
   Wrench,
+  TrendingUp,
+  Utensils,
+  CreditCard,
+  Landmark,
+  PiggyBank,
+  Banknote,
 } from 'lucide-react';
 
 export const PRIORITIES = {
@@ -102,6 +108,26 @@ export const TIMES_OF_DAY = [
 
 export const TIME_LABEL_MAP = Object.fromEntries(TIMES_OF_DAY.map((t) => [t.value, t.label]));
 
+export const ACCOUNT_TYPES = [
+  { value: 'checking', label: 'Conta Corrente', icon: Landmark },
+  { value: 'savings', label: 'Poupança', icon: PiggyBank },
+  { value: 'cash', label: 'Dinheiro', icon: Banknote },
+];
+
+export const ACCOUNT_TYPE_LABELS = Object.fromEntries(
+  ACCOUNT_TYPES.map((a) => [a.value, a.label])
+);
+
+export const CATEGORY_TYPES = [
+  { value: 'both', label: 'Ambos (Geral)' },
+  { value: 'task', label: 'Chamados e Rotinas' },
+  { value: 'finance', label: 'Financeiro' },
+];
+
+export const CATEGORY_TYPE_LABELS = Object.fromEntries(
+  CATEGORY_TYPES.map((c) => [c.value, c.label])
+);
+
 export const ICON_MAP = {
   Home,
   Briefcase,
@@ -115,6 +141,12 @@ export const ICON_MAP = {
   Dumbbell,
   ShoppingCart,
   Wrench,
+  TrendingUp,
+  Utensils,
+  CreditCard,
+  Landmark,
+  PiggyBank,
+  Banknote,
 };
 
 export const AVAILABLE_ICON_NAMES = Object.keys(ICON_MAP);

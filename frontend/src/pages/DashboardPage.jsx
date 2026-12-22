@@ -3,7 +3,8 @@ import {
   AlertTriangle,
   CheckSquare,
   Wallet,
-  CalendarClock,
+  TrendingUp,
+  TrendingDown,
   ArrowRight,
   CheckCircle2,
   Clock,
@@ -14,6 +15,7 @@ import { api } from '../lib/api';
 import {
   formatCurrency,
   formatDate,
+  getCurrentMonthString,
   getLocalDateString,
   isOverdue,
 } from '../lib/constants';
@@ -35,7 +37,7 @@ export default function DashboardPage({
   const load = useCallback(async () => {
     try {
       setError('');
-      const res = await api.getDashboard(getLocalDateString());
+      const res = await api.getDashboard(getLocalDateString(), getCurrentMonthString());
       setData(res);
     } catch (err) {
       setError(err.message || 'Não foi possível carregar o dashboard.');
@@ -48,15 +50,14 @@ export default function DashboardPage({
     load();
   }, [load, refreshKey]);
 
-  async function handleQuickPay(e, task) {
-    e.stopPropagation();
+  async function handleQuickPayTransaction(tx) {
     try {
-      setBusyId(task.id);
-      await api.toggleTaskPaid(task.id, true);
+      setBusyId(`tx-${tx.id}`);
+      await api.toggleTransactionStatus(tx.id, 'paid');
       await load();
       onDataChanged?.();
     } catch (err) {
-      setError(err.message || 'Erro ao marcar como pago.');
+      setError(err.message || 'Erro ao dar baixa no lançamento.');
     } finally {
       setBusyId(null);
     }
@@ -65,7 +66,7 @@ export default function DashboardPage({
   async function handleQuickDone(e, task) {
     e.stopPropagation();
     try {
-      setBusyId(task.id);
+      setBusyId(`tk-${task.id}`);
       await api.updateTaskStatus(task.id, 'done');
       await load();
       onDataChanged?.();
@@ -80,9 +81,14 @@ export default function DashboardPage({
     urgentOpenCount: 0,
     totalOpenTickets: 0,
     routineToday: { total: 0, completed: 0, percentage: 0 },
-    pendingPaymentsCount: 0,
-    pendingPaymentsTotal: 0,
     weekEventsCount: 0,
+  };
+
+  const finance = data?.finance || {
+    monthlyIncome: 0,
+    monthlyExpense: 0,
+    totalAccountsBalance: 0,
+    pendingTransactionsCount: 0,
   };
 
   return (
@@ -91,7 +97,7 @@ export default function DashboardPage({
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Dashboard</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Visão geral de hoje ({formatDate(data?.date || getLocalDateString())})
+            Visão unificada de hoje ({formatDate(data?.date || getLocalDateString())})
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -120,96 +126,95 @@ export default function DashboardPage({
         </div>
       )}
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {/* Unified KPI Row */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+        <button
+          type="button"
+          onClick={() => onNavigate('finance')}
+          className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-emerald-400/70 dark:border-slate-800 dark:bg-slate-900"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Receita Mensal
+            </span>
+            <TrendingUp className="h-4 w-4 text-emerald-500" />
+          </div>
+          <p className="mt-2 text-xl font-bold text-emerald-600 dark:text-emerald-400">
+            {loading ? '—' : formatCurrency(finance.monthlyIncome)}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('finance')}
+          className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-red-400/70 dark:border-slate-800 dark:bg-slate-900"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Despesa Mensal
+            </span>
+            <TrendingDown className="h-4 w-4 text-red-500" />
+          </div>
+          <p className="mt-2 text-xl font-bold text-red-600 dark:text-red-400">
+            {loading ? '—' : formatCurrency(finance.monthlyExpense)}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('finance')}
+          className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-amber-400/70 dark:border-slate-800 dark:bg-slate-900"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Saldo Geral
+            </span>
+            <Wallet className="h-4 w-4 text-amber-500" />
+          </div>
+          <p className="mt-2 text-xl font-bold">
+            {loading ? '—' : formatCurrency(finance.totalAccountsBalance)}
+          </p>
+        </button>
+
         <button
           type="button"
           onClick={() => onNavigate('tickets')}
-          className="group rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-sm transition hover:border-red-400/70 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-red-500/50"
+          className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-orange-400/70 dark:border-slate-800 dark:bg-slate-900"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            <span className="text-[11px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
               Urgentes / Altos
             </span>
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-red-500/10 text-red-500">
-              <AlertTriangle className="h-5 w-5" />
-            </span>
+            <AlertTriangle className="h-4 w-4 text-orange-500" />
           </div>
-          <p className="mt-3 text-3xl font-bold tracking-tight">
+          <p className="mt-2 text-xl font-bold">
             {loading ? '—' : counters.urgentOpenCount}
           </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            {counters.totalOpenTickets} chamado(s) aberto(s) no total
+          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+            {counters.totalOpenTickets} chamado(s) aberto(s)
           </p>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigate('routines')}
-          className="group rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-sm transition hover:border-emerald-400/70 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-emerald-500/50"
+          className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-indigo-400/70 dark:border-slate-800 dark:bg-slate-900"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-              Rotina de Hoje
+            <span className="text-[11px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Rotina Hoje
             </span>
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-500">
-              <CheckSquare className="h-5 w-5" />
-            </span>
+            <CheckSquare className="h-4 w-4 text-indigo-500" />
           </div>
-          <p className="mt-3 text-3xl font-bold tracking-tight">
+          <p className="mt-2 text-xl font-bold">
             {loading ? '—' : `${counters.routineToday.percentage}%`}
           </p>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
             <div
-              className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+              className="h-full rounded-full bg-indigo-500 transition-all duration-300"
               style={{ width: `${counters.routineToday.percentage}%` }}
             />
           </div>
-          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-            {counters.routineToday.completed} de {counters.routineToday.total} concluídas
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate('payments')}
-          className="group rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-sm transition hover:border-amber-400/70 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-amber-500/50"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-              Pagamentos Pendentes
-            </span>
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/10 text-amber-500">
-              <Wallet className="h-5 w-5" />
-            </span>
-          </div>
-          <p className="mt-3 text-3xl font-bold tracking-tight">
-            {loading ? '—' : counters.pendingPaymentsCount}
-          </p>
-          <p className="mt-1 text-xs font-medium text-amber-600 dark:text-amber-400">
-            {formatCurrency(counters.pendingPaymentsTotal)} em aberto
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate('calendar')}
-          className="group rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-sm transition hover:border-purple-400/70 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-purple-500/50"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-              Próximos 7 Dias
-            </span>
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-purple-500/10 text-purple-500">
-              <CalendarClock className="h-5 w-5" />
-            </span>
-          </div>
-          <p className="mt-3 text-3xl font-bold tracking-tight">
-            {loading ? '—' : counters.weekEventsCount}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Compromissos e vencimentos
-          </p>
         </button>
       </div>
 
@@ -221,7 +226,7 @@ export default function DashboardPage({
             <div>
               <h2 className="text-base font-semibold">Fila de Prioridade</h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Ordenados por maior urgência e prazo mais próximo
+                Chamados ordenados por maior urgência e prazo mais próximo
               </p>
             </div>
             <button
@@ -255,7 +260,7 @@ export default function DashboardPage({
                   >
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-mono text-slate-400">#{task.id}</span>
+                        <span className="font-mono text-xs text-slate-400">#{task.id}</span>
                         <p className="truncate text-sm font-semibold">{task.title}</p>
                         {overdue && (
                           <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase text-red-600 dark:text-red-400">
@@ -282,10 +287,9 @@ export default function DashboardPage({
 
                     <button
                       type="button"
-                      disabled={busyId === task.id}
+                      disabled={busyId === `tk-${task.id}`}
                       onClick={(e) => handleQuickDone(e, task)}
                       className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:border-emerald-500 hover:bg-emerald-500/10 hover:text-emerald-600 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:text-emerald-400"
-                      title="Marcar como concluído"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
                       Concluir
@@ -299,46 +303,51 @@ export default function DashboardPage({
 
         {/* Secondary Column */}
         <div className="space-y-6">
-          {/* Upcoming Payments */}
+          {/* Upcoming Transactions */}
           <section className="rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-              <h2 className="text-base font-semibold">Próximos Pagamentos</h2>
+              <h2 className="text-base font-semibold">Lançamentos Pendentes</h2>
               <button
                 type="button"
-                onClick={() => onNavigate('payments')}
+                onClick={() => onNavigate('finance')}
                 className="text-xs font-medium text-amber-600 hover:text-amber-500 dark:text-amber-400"
               >
-                Abrir aba
+                Financeiro
               </button>
             </div>
             <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
-              {(data?.upcomingPayments?.length || 0) === 0 ? (
+              {(data?.upcomingTransactions?.length || 0) === 0 ? (
                 <p className="p-5 text-center text-xs text-slate-500 dark:text-slate-400">
-                  Nenhum pagamento pendente.
+                  Nenhum lançamento pendente.
                 </p>
               ) : (
-                data.upcomingPayments.map((pay) => (
+                data.upcomingTransactions.map((tx) => (
                   <div
-                    key={pay.id}
-                    onClick={() => onEditTask(pay)}
-                    className="flex cursor-pointer items-center justify-between gap-3 px-5 py-3 transition hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                    key={tx.id}
+                    className="flex items-center justify-between gap-3 px-5 py-3"
                   >
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-medium">{pay.title}</p>
+                      <p className="truncate text-sm font-medium">{tx.description}</p>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {formatDate(pay.due_date)}
-                        {pay.amount !== null && pay.amount !== undefined
-                          ? ` • ${formatCurrency(pay.amount)}`
-                          : ''}
+                        {formatDate(tx.date)} •{' '}
+                        <span
+                          className={
+                            tx.type === 'income'
+                              ? 'font-medium text-emerald-600 dark:text-emerald-400'
+                              : 'font-medium text-red-600 dark:text-red-400'
+                          }
+                        >
+                          {formatCurrency(tx.amount)}
+                        </span>
                       </p>
                     </div>
                     <button
                       type="button"
-                      disabled={busyId === pay.id}
-                      onClick={(e) => handleQuickPay(e, pay)}
+                      disabled={busyId === `tx-${tx.id}`}
+                      onClick={() => handleQuickPayTransaction(tx)}
                       className="shrink-0 rounded-lg bg-emerald-500/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-500 hover:text-slate-950 disabled:opacity-50 dark:text-emerald-300"
                     >
-                      Pagar
+                      {tx.type === 'income' ? 'Receber' : 'Pagar'}
                     </button>
                   </div>
                 ))

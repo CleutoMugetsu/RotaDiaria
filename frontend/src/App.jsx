@@ -1,18 +1,23 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './lib/api';
+import { useAuth } from './context/AuthContext';
 import Layout from './components/Layout';
 import TaskModal from './components/TaskModal';
-import CategoryModal from './components/CategoryModal';
 import BackupModal from './components/BackupModal';
+import AuthPage from './pages/AuthPage';
 import DashboardPage from './pages/DashboardPage';
 import RoutinesPage from './pages/RoutinesPage';
 import TicketsPage from './pages/TicketsPage';
 import CalendarPage from './pages/CalendarPage';
-import PaymentsPage from './pages/PaymentsPage';
+import FinancePage from './pages/FinancePage';
+import CategoriesPage from './pages/CategoriesPage';
 
 export default function App() {
+  const { user, loading: authLoading, logout } = useAuth();
   const [activePage, setActivePage] = useState('dashboard');
   const [categories, setCategories] = useState([]);
+  const [accounts, setAccounts] = useState([]);
+  const [creditCards, setCreditCards] = useState([]);
   const [refreshKey, setRefreshKey] = useState(0);
 
   // Dark Mode by default
@@ -27,7 +32,6 @@ export default function App() {
     task: null,
     defaults: null,
   });
-  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [backupModalOpen, setBackupModalOpen] = useState(false);
 
   useEffect(() => {
@@ -40,21 +44,40 @@ export default function App() {
     localStorage.setItem('rotina-theme', darkMode ? 'dark' : 'light');
   }, [darkMode]);
 
-  const loadCategories = useCallback(async () => {
+  const loadSharedData = useCallback(async () => {
+    if (!user) return;
     try {
-      const list = await api.getCategories();
-      setCategories(list || []);
+      const [catList, accList, cardList] = await Promise.all([
+        api.getCategories(),
+        api.getAccounts(),
+        api.getCreditCards(),
+      ]);
+      setCategories(catList || []);
+      setAccounts(accList || []);
+      setCreditCards(cardList || []);
     } catch (err) {
-      console.error('Erro ao carregar categorias:', err);
+      console.error('Erro ao carregar dados iniciais:', err);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => {
-    loadCategories();
-  }, [loadCategories]);
+    if (user) {
+      loadSharedData();
+    } else {
+      setCategories([]);
+      setAccounts([]);
+      setCreditCards([]);
+      setActivePage('dashboard');
+    }
+  }, [user, loadSharedData]);
 
   function bumpRefresh() {
     setRefreshKey((k) => k + 1);
+  }
+
+  async function handleDataChanged() {
+    await loadSharedData();
+    bumpRefresh();
   }
 
   function openNewRecord(defaults = null) {
@@ -69,23 +92,28 @@ export default function App() {
     setTaskModalState({ isOpen: false, task: null, defaults: null });
   }
 
-  function handleTaskSaved() {
-    bumpRefresh();
+  if (authLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-950 text-sm text-slate-400">
+        Carregando...
+      </div>
+    );
   }
 
-  async function handleCategoriesChanged() {
-    await loadCategories();
-    bumpRefresh();
+  if (!user) {
+    return <AuthPage />;
   }
+
+  const taskCategories = categories.filter((c) => c.type === 'task' || c.type === 'both');
 
   function renderPage() {
     switch (activePage) {
       case 'routines':
-        return <RoutinesPage categories={categories} refreshKey={refreshKey} />;
+        return <RoutinesPage categories={taskCategories} refreshKey={refreshKey} />;
       case 'tickets':
         return (
           <TicketsPage
-            categories={categories}
+            categories={taskCategories}
             refreshKey={refreshKey}
             onEditTask={openEditTask}
             onNewRecord={openNewRecord}
@@ -95,32 +123,36 @@ export default function App() {
       case 'calendar':
         return (
           <CalendarPage
-            categories={categories}
+            categories={taskCategories}
             refreshKey={refreshKey}
             onEditTask={openEditTask}
             onNewRecord={openNewRecord}
-            onDataChanged={bumpRefresh}
+            onDataChanged={handleDataChanged}
           />
         );
-      case 'payments':
+      case 'finance':
         return (
-          <PaymentsPage
+          <FinancePage
+            categories={categories}
+            accounts={accounts}
+            creditCards={creditCards}
             refreshKey={refreshKey}
-            onEditTask={openEditTask}
-            onNewRecord={openNewRecord}
-            onDataChanged={bumpRefresh}
+            onFinanceChanged={handleDataChanged}
+            onNavigateTickets={() => setActivePage('tickets')}
           />
         );
+      case 'categories':
+        return <CategoriesPage categories={categories} onChanged={handleDataChanged} />;
       case 'dashboard':
       default:
         return (
           <DashboardPage
-            categories={categories}
+            categories={taskCategories}
             refreshKey={refreshKey}
             onNavigate={setActivePage}
             onEditTask={openEditTask}
             onNewRecord={openNewRecord}
-            onDataChanged={bumpRefresh}
+            onDataChanged={handleDataChanged}
           />
         );
     }
@@ -131,8 +163,9 @@ export default function App() {
       activePage={activePage}
       onNavigate={setActivePage}
       onNewRecord={() => openNewRecord()}
-      onOpenCategories={() => setCategoryModalOpen(true)}
       onOpenBackup={() => setBackupModalOpen(true)}
+      user={user}
+      onLogout={logout}
       darkMode={darkMode}
       onToggleDarkMode={() => setDarkMode((d) => !d)}
     >
@@ -141,23 +174,18 @@ export default function App() {
       <TaskModal
         isOpen={taskModalState.isOpen}
         onClose={closeTaskModal}
-        onSaved={handleTaskSaved}
-        categories={categories}
+        onSaved={handleDataChanged}
+        categories={taskCategories.length > 0 ? taskCategories : categories}
+        accounts={accounts}
+        creditCards={creditCards}
         initialTask={taskModalState.task}
         defaults={taskModalState.defaults}
-      />
-
-      <CategoryModal
-        isOpen={categoryModalOpen}
-        onClose={() => setCategoryModalOpen(false)}
-        categories={categories}
-        onChanged={handleCategoriesChanged}
       />
 
       <BackupModal
         isOpen={backupModalOpen}
         onClose={() => setBackupModalOpen(false)}
-        onRestored={handleCategoriesChanged}
+        onRestored={handleDataChanged}
       />
     </Layout>
   );

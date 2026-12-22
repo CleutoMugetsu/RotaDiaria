@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Plus,
   CheckCircle2,
+  Wallet,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import {
@@ -30,14 +31,19 @@ export default function CalendarPage({
   const [month, setMonth] = useState(getCurrentMonthString());
   const [selectedDate, setSelectedDate] = useState(getLocalDateString());
   const [tasks, setTasks] = useState([]);
+  const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
     try {
       setError('');
-      const res = await api.getTasks({ month });
-      setTasks(res || []);
+      const [tasksRes, txRes] = await Promise.all([
+        api.getTasks({ month }),
+        api.getTransactions({ month }),
+      ]);
+      setTasks(tasksRes || []);
+      setTransactions(txRes || []);
     } catch (err) {
       setError(err.message || 'Erro ao carregar calendário.');
     } finally {
@@ -49,16 +55,25 @@ export default function CalendarPage({
     load();
   }, [load, refreshKey]);
 
-  const tasksByDate = useMemo(() => {
+  const itemsByDate = useMemo(() => {
     const map = new Map();
+    const pushItem = (dateKey, entry) => {
+      if (!map.has(dateKey)) map.set(dateKey, []);
+      map.get(dateKey).push(entry);
+    };
+
     tasks.forEach((task) => {
       if (!task.due_date) return;
-      const key = String(task.due_date).slice(0, 10);
-      if (!map.has(key)) map.set(key, []);
-      map.get(key).push(task);
+      pushItem(String(task.due_date).slice(0, 10), { kind: 'task', data: task });
     });
+
+    transactions.forEach((tx) => {
+      if (!tx.date) return;
+      pushItem(String(tx.date).slice(0, 10), { kind: 'tx', data: tx });
+    });
+
     return map;
-  }, [tasks]);
+  }, [tasks, transactions]);
 
   const calendarCells = useMemo(() => {
     const [year, m] = month.split('-').map(Number);
@@ -67,9 +82,7 @@ export default function CalendarPage({
     const daysInMonth = new Date(year, m, 0).getDate();
 
     const cells = [];
-    for (let i = 0; i < startWeekday; i += 1) {
-      cells.push(null);
-    }
+    for (let i = 0; i < startWeekday; i += 1) cells.push(null);
     for (let day = 1; day <= daysInMonth; day += 1) {
       const dateStr = `${year}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
       cells.push({ day, dateStr });
@@ -77,16 +90,15 @@ export default function CalendarPage({
     return cells;
   }, [month]);
 
-  const selectedItems = tasksByDate.get(selectedDate) || [];
+  const selectedItems = itemsByDate.get(selectedDate) || [];
   const todayStr = getLocalDateString();
 
   function goToToday() {
-    const nowMonth = getCurrentMonthString();
-    setMonth(nowMonth);
+    setMonth(getCurrentMonthString());
     setSelectedDate(getLocalDateString());
   }
 
-  async function handleQuickPay(e, task) {
+  async function handleQuickPayTask(e, task) {
     e.stopPropagation();
     try {
       await api.toggleTaskPaid(task.id, !task.is_paid);
@@ -97,13 +109,23 @@ export default function CalendarPage({
     }
   }
 
+  async function handleQuickToggleTx(tx) {
+    try {
+      await api.toggleTransactionStatus(tx.id);
+      await load();
+      onDataChanged?.();
+    } catch (err) {
+      setError(err.message || 'Erro ao atualizar lançamento.');
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Calendário</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Chamados, pagamentos e datas importantes organizados por dia.
+            Chamados, datas importantes e lançamentos financeiros por dia.
           </p>
         </div>
 
@@ -168,7 +190,7 @@ export default function CalendarPage({
                 );
               }
 
-              const dayItems = tasksByDate.get(cell.dateStr) || [];
+              const dayItems = itemsByDate.get(cell.dateStr) || [];
               const isSelected = cell.dateStr === selectedDate;
               const isToday = cell.dateStr === todayStr;
 
@@ -204,21 +226,36 @@ export default function CalendarPage({
 
                   {/* Desktop chips */}
                   <div className="mt-1 hidden flex-1 flex-col gap-1 sm:flex">
-                    {dayItems.slice(0, 3).map((item) => {
-                      const meta = getCategoryMeta(categories, item.category);
+                    {dayItems.slice(0, 3).map((entry) => {
+                      if (entry.kind === 'task') {
+                        const item = entry.data;
+                        const meta = getCategoryMeta(categories, item.category);
+                        return (
+                          <div
+                            key={`t-${item.id}`}
+                            className={`truncate rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                              item.status === 'done' ? 'opacity-50 line-through' : ''
+                            }`}
+                            style={{ backgroundColor: `${meta.color}25`, color: meta.color }}
+                            title={item.title}
+                          >
+                            {item.title}
+                          </div>
+                        );
+                      }
+
+                      const tx = entry.data;
+                      const color = tx.type === 'income' ? '#10b981' : '#f59e0b';
                       return (
                         <div
-                          key={item.id}
+                          key={`tx-${tx.id}`}
                           className={`truncate rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                            item.status === 'done' ? 'opacity-50 line-through' : ''
+                            tx.status === 'paid' ? 'opacity-50 line-through' : ''
                           }`}
-                          style={{
-                            backgroundColor: `${meta.color}25`,
-                            color: meta.color,
-                          }}
-                          title={item.title}
+                          style={{ backgroundColor: `${color}22`, color }}
+                          title={`${tx.description} (${formatCurrency(tx.amount)})`}
                         >
-                          {item.title}
+                          $ {tx.description}
                         </div>
                       );
                     })}
@@ -232,13 +269,18 @@ export default function CalendarPage({
                   {/* Mobile dots */}
                   {dayItems.length > 0 && (
                     <div className="mt-auto flex flex-wrap gap-1 pt-1 sm:hidden">
-                      {dayItems.slice(0, 5).map((item) => {
-                        const meta = getCategoryMeta(categories, item.category);
+                      {dayItems.slice(0, 5).map((entry) => {
+                        const color =
+                          entry.kind === 'task'
+                            ? getCategoryMeta(categories, entry.data.category).color
+                            : entry.data.type === 'income'
+                            ? '#10b981'
+                            : '#f59e0b';
                         return (
                           <span
-                            key={item.id}
+                            key={`${entry.kind}-${entry.data.id}`}
                             className="h-2 w-2 rounded-full"
-                            style={{ backgroundColor: meta.color }}
+                            style={{ backgroundColor: color }}
                           />
                         );
                       })}
@@ -276,15 +318,65 @@ export default function CalendarPage({
                   Dia livre!
                 </p>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  Nenhum chamado, evento ou pagamento para {formatDate(selectedDate)}.
+                  Nenhum chamado, evento ou lançamento para {formatDate(selectedDate)}.
                 </p>
               </div>
             ) : (
-              selectedItems.map((item) => {
+              selectedItems.map((entry) => {
+                if (entry.kind === 'tx') {
+                  const tx = entry.data;
+                  const isPaid = tx.status === 'paid';
+                  return (
+                    <div key={`tx-${tx.id}`} className="space-y-2 px-5 py-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Wallet className="h-4 w-4 shrink-0 text-amber-500" />
+                          <p
+                            className={`text-sm font-semibold ${
+                              isPaid ? 'text-slate-400 line-through' : ''
+                            }`}
+                          >
+                            {tx.description}
+                          </p>
+                        </div>
+                        <span
+                          className={`shrink-0 text-xs font-bold ${
+                            tx.type === 'income'
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-red-600 dark:text-red-400'
+                          }`}
+                        >
+                          {tx.type === 'income' ? '+ ' : '- '}
+                          {formatCurrency(tx.amount)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Lançamento financeiro
+                          {tx.category_name ? ` • ${tx.category_name}` : ''}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleQuickToggleTx(tx)}
+                          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                            isPaid
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-amber-500/15 text-amber-700 hover:bg-emerald-500 hover:text-slate-950 dark:text-amber-300'
+                          }`}
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          {isPaid ? 'Pago' : tx.type === 'income' ? 'Receber' : 'Pagar'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                }
+
+                const item = entry.data;
                 const isPay = isPaymentCategoryOrType(item.category, item.type);
                 return (
                   <div
-                    key={item.id}
+                    key={`t-${item.id}`}
                     onClick={() => onEditTask(item)}
                     className="cursor-pointer space-y-2 px-5 py-4 transition hover:bg-slate-50 dark:hover:bg-slate-800/50"
                   >
@@ -317,7 +409,7 @@ export default function CalendarPage({
                         </span>
                         <button
                           type="button"
-                          onClick={(e) => handleQuickPay(e, item)}
+                          onClick={(e) => handleQuickPayTask(e, item)}
                           className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                             item.is_paid
                               ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'

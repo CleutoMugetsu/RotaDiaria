@@ -124,8 +124,8 @@ export default function BackupModal({ isOpen, onClose, onRestored }) {
               {success.counts && (
                 <p className="mt-1 text-xs opacity-90">
                   {success.counts.categories} categorias • {success.counts.tasks} registros •{' '}
-                  {success.counts.task_comments} acompanhamentos • {success.counts.daily_routines}{' '}
-                  rotinas • {success.counts.routine_logs} logs
+                  {success.counts.transactions || 0} lançamentos • {success.counts.accounts || 0}{' '}
+                  contas • {success.counts.daily_routines} rotinas
                 </p>
               )}
             </div>
@@ -138,7 +138,7 @@ export default function BackupModal({ isOpen, onClose, onRestored }) {
             </p>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <a
-                href={api.backupExportUrl}
+                href={api.getBackupExportUrl()}
                 download
                 className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-indigo-500"
               >
@@ -146,7 +146,7 @@ export default function BackupModal({ isOpen, onClose, onRestored }) {
                 Baixar Backup (.json)
               </a>
               <a
-                href={api.backupSqliteUrl}
+                href={api.getBackupSqliteUrl()}
                 download
                 className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
               >

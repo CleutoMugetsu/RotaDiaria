@@ -1,13 +1,43 @@
 const API_BASE = '/api';
+const TOKEN_KEY = 'rotina-token';
+
+let unauthorizedHandler = null;
+
+export function getAuthToken() {
+  try {
+    return localStorage.getItem(TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setAuthToken(token) {
+  try {
+    if (token) {
+      localStorage.setItem(TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(TOKEN_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function setUnauthorizedHandler(fn) {
+  unauthorizedHandler = fn;
+}
 
 async function request(path, options = {}) {
+  const token = getAuthToken();
   const config = {
     headers: {
       ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(token && !options.skipAuth ? { Authorization: `Bearer ${token}` } : {}),
       ...options.headers,
     },
     ...options,
   };
+  delete config.skipAuth;
 
   if (config.body !== undefined && typeof config.body !== 'string') {
     config.body = JSON.stringify(config.body);
@@ -23,6 +53,10 @@ async function request(path, options = {}) {
     } catch {
       data = null;
     }
+  }
+
+  if (response.status === 401 && !options.ignoreUnauthorized && unauthorizedHandler) {
+    unauthorizedHandler();
   }
 
   if (!response.ok) {
@@ -45,13 +79,31 @@ function buildQuery(params = {}) {
 }
 
 export const api = {
-  health: () => request('/health'),
+  health: () => request('/health', { skipAuth: true, ignoreUnauthorized: true }),
 
-  getDashboard: (date) => request(`/dashboard${buildQuery({ date })}`),
+  // Auth
+  register: (payload) =>
+    request('/auth/register', {
+      method: 'POST',
+      body: payload,
+      skipAuth: true,
+      ignoreUnauthorized: true,
+    }),
+  login: (payload) =>
+    request('/auth/login', {
+      method: 'POST',
+      body: payload,
+      skipAuth: true,
+      ignoreUnauthorized: true,
+    }),
+  me: () => request('/auth/me', { ignoreUnauthorized: true }),
+
+  getDashboard: (date, month) => request(`/dashboard${buildQuery({ date, month })}`),
 
   // Categories
-  getCategories: () => request('/categories'),
+  getCategories: (type) => request(`/categories${buildQuery({ type })}`),
   createCategory: (payload) => request('/categories', { method: 'POST', body: payload }),
+  updateCategory: (id, payload) => request(`/categories/${id}`, { method: 'PUT', body: payload }),
   deleteCategory: (id) => request(`/categories/${id}`, { method: 'DELETE' }),
 
   // Tasks (Tickets, Events, Payments)
@@ -75,9 +127,39 @@ export const api = {
   deleteTaskComment: (taskId, commentId) =>
     request(`/tasks/${taskId}/comments/${commentId}`, { method: 'DELETE' }),
 
-  // Backup & Restore
-  backupExportUrl: `${API_BASE}/backup/export`,
-  backupSqliteUrl: `${API_BASE}/backup/sqlite`,
+  // Finance: Accounts
+  getAccounts: () => request('/accounts'),
+  createAccount: (payload) => request('/accounts', { method: 'POST', body: payload }),
+  updateAccount: (id, payload) => request(`/accounts/${id}`, { method: 'PUT', body: payload }),
+  deleteAccount: (id) => request(`/accounts/${id}`, { method: 'DELETE' }),
+
+  // Finance: Credit Cards
+  getCreditCards: (month) => request(`/credit-cards${buildQuery({ month })}`),
+  createCreditCard: (payload) => request('/credit-cards', { method: 'POST', body: payload }),
+  updateCreditCard: (id, payload) => request(`/credit-cards/${id}`, { method: 'PUT', body: payload }),
+  deleteCreditCard: (id) => request(`/credit-cards/${id}`, { method: 'DELETE' }),
+
+  // Finance: Transactions
+  getTransactions: (params) => request(`/transactions${buildQuery(params)}`),
+  getTransactionsSummary: (month) => request(`/transactions/summary${buildQuery({ month })}`),
+  createTransaction: (payload) => request('/transactions', { method: 'POST', body: payload }),
+  updateTransaction: (id, payload) => request(`/transactions/${id}`, { method: 'PUT', body: payload }),
+  toggleTransactionStatus: (id, status) =>
+    request(`/transactions/${id}/status`, {
+      method: 'PATCH',
+      body: status !== undefined ? { status } : {},
+    }),
+  deleteTransaction: (id) => request(`/transactions/${id}`, { method: 'DELETE' }),
+
+  // Backup & Restore (token appended for direct browser downloads)
+  getBackupExportUrl: () => {
+    const token = getAuthToken();
+    return `${API_BASE}/backup/export${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+  },
+  getBackupSqliteUrl: () => {
+    const token = getAuthToken();
+    return `${API_BASE}/backup/sqlite${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+  },
   importBackup: (payload) => request('/backup/import', { method: 'POST', body: payload }),
 
   // Daily Routines
