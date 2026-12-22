@@ -5,6 +5,8 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   Clock,
   CreditCard,
   Download,
@@ -18,6 +20,7 @@ import {
   Settings2,
   Ticket,
   Trash2,
+  X,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { usePrivacy } from '../context/PrivacyContext';
@@ -34,7 +37,7 @@ import {
 } from '../lib/constants';
 
 const COLS_STORAGE_KEY = 'rotina-cashflow-cols';
-const PAGE_SIZE = 30;
+const PAGE_SIZE_OPTIONS = [5, 10, 20, 30, 40, 50, 100];
 
 const DEFAULT_VISIBLE_COLS = {
   type: true,
@@ -88,6 +91,7 @@ export default function CashFlowTable({
   );
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(30);
   const [batchBusy, setBatchBusy] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
@@ -141,13 +145,21 @@ export default function CashFlowTable({
     });
   }, [transactions]);
 
-  const totalPages = Math.max(1, Math.ceil(transactions.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(transactions.length / pageSize));
   const safePage = Math.min(page, totalPages);
 
   const pageRows = useMemo(() => {
-    const start = (safePage - 1) * PAGE_SIZE;
-    return transactions.slice(start, start + PAGE_SIZE);
-  }, [transactions, safePage]);
+    const start = (safePage - 1) * pageSize;
+    return transactions.slice(start, start + pageSize);
+  }, [transactions, safePage, pageSize]);
+
+  const selectedTotal = useMemo(() => {
+    if (selectedIds.size === 0) return 0;
+    return transactions.reduce((sum, tx) => {
+      if (!selectedIds.has(tx.id)) return sum;
+      return sum + (Number(tx.amount) || 0);
+    }, 0);
+  }, [transactions, selectedIds]);
 
   const groupedPageRows = useMemo(() => {
     const map = new Map();
@@ -427,6 +439,50 @@ export default function CashFlowTable({
     filters.source,
   ].filter(Boolean).length;
 
+  const activeFilterChips = [];
+  if (filters.type) {
+    const typeLabel =
+      filters.type === 'income'
+        ? 'Receitas'
+        : filters.type === 'expense'
+        ? 'Despesas'
+        : 'Transferências';
+    activeFilterChips.push({
+      key: 'type',
+      label: `Tipo: ${typeLabel}`,
+      onRemove: () => onFiltersChange({ ...filters, type: '' }),
+    });
+  }
+  if (filters.status) {
+    activeFilterChips.push({
+      key: 'status',
+      label: `Status: ${filters.status === 'paid' ? 'Pago' : 'Pendente'}`,
+      onRemove: () => onFiltersChange({ ...filters, status: '' }),
+    });
+  }
+  if (filters.condition) {
+    activeFilterChips.push({
+      key: 'condition',
+      label: `Condição: ${CONDITION_LABELS[filters.condition] || filters.condition}`,
+      onRemove: () => onFiltersChange({ ...filters, condition: '' }),
+    });
+  }
+  if (filters.source) {
+    let sourceLabel = filters.source;
+    if (filters.source.startsWith('acc:')) {
+      const found = accounts.find((a) => String(a.id) === filters.source.slice(4));
+      sourceLabel = found ? found.name : `Conta #${filters.source.slice(4)}`;
+    } else if (filters.source.startsWith('card:')) {
+      const found = creditCards.find((c) => String(c.id) === filters.source.slice(5));
+      sourceLabel = found ? found.name : `Cartão #${filters.source.slice(5)}`;
+    }
+    activeFilterChips.push({
+      key: 'source',
+      label: `Conta/Cartão: ${sourceLabel}`,
+      onRemove: () => onFiltersChange({ ...filters, source: '' }),
+    });
+  }
+
   return (
     <div className="space-y-4">
       {/* Unified ContaSilva Top Toolbar */}
@@ -441,10 +497,20 @@ export default function CashFlowTable({
                 type="text"
                 value={filters.search}
                 onChange={(e) => onFiltersChange({ ...filters, search: e.target.value })}
-                placeholder="Buscar..."
-                aria-label="Buscar lançamento"
-                className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-8 pr-3 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900"
+                placeholder="Buscar"
+                aria-label="Buscar lançamentos"
+                className="w-full rounded-xl border border-dashed border-slate-300 bg-white py-2 pl-8 pr-8 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900"
               />
+              {filters.search && (
+                <button
+                  type="button"
+                  onClick={() => onFiltersChange({ ...filters, search: '' })}
+                  aria-label="Limpar busca"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
 
             <button
@@ -677,13 +743,56 @@ export default function CashFlowTable({
           </div>
         )}
 
-      {/* Contextual Batch Action Bar */}
+      {/* Active Filter Chips (1:1 transactions-filters.tsx) */}
+      {activeFilterChips.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {activeFilterChips.map((chip) => (
+            <span
+              key={chip.key}
+              className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 py-1 pl-2.5 pr-1 text-[11px] font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200"
+            >
+              <span>{chip.label}</span>
+              <button
+                type="button"
+                onClick={chip.onRemove}
+                aria-label={`Remover filtro ${chip.label}`}
+                className="rounded-full p-0.5 text-slate-400 transition hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-slate-100"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+          <button
+            type="button"
+            onClick={() =>
+              onFiltersChange({ search: filters.search, type: '', status: '', condition: '', source: '' })
+            }
+            className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+          >
+            Limpar filtros
+          </button>
+        </div>
+      )}
+
+      {/* Contextual Batch Action Bar (1:1 transactions-bulk-bar.tsx) */}
       {selectedIds.size > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-300 bg-indigo-50 px-4 py-2.5 dark:border-indigo-800/80 dark:bg-indigo-950/50">
-          <span className="text-xs font-semibold text-indigo-800 dark:text-indigo-200">
-            {selectedIds.size} lançamento(s) selecionado(s)
-          </span>
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-indigo-300/60 bg-indigo-50/70 px-4 py-2.5 dark:border-indigo-800/70 dark:bg-indigo-950/40">
+          <div className="flex flex-col text-xs text-slate-600 dark:text-slate-300 sm:flex-row sm:items-center sm:gap-2">
+            <span className="font-semibold text-indigo-800 dark:text-indigo-200">
+              {selectedIds.size}{' '}
+              {selectedIds.size === 1 ? 'item selecionado' : 'itens selecionados'}
+            </span>
+            <span className="hidden sm:inline" aria-hidden>
+              -
+            </span>
+            <span>
+              Total:{' '}
+              <span className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                {maskCurrency(selectedTotal)}
+              </span>
+            </span>
+          </div>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={batchBusy}
@@ -709,7 +818,7 @@ export default function CashFlowTable({
               className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-red-500 disabled:opacity-60"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              Excluir selecionados
+              Remover selecionados
             </button>
             <button
               type="button"
@@ -1092,38 +1201,71 @@ export default function CashFlowTable({
             ))}
           </div>
 
-          {/* Pagination Footer */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+          {/* Pagination Footer (1:1 transactions-pagination.tsx) */}
+          <div className="mt-4 flex flex-col gap-3 border-t border-slate-200 pt-3 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-2">
-              <span>{PAGE_SIZE} linhas</span>
-              <span>•</span>
-              <span>
-                {transactions.length} registro(s) no total
+              <span className="text-sm text-slate-500 dark:text-slate-400">
+                {transactions.length} lançamentos
               </span>
+              <select
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setPage(1);
+                }}
+                aria-label="Linhas por página"
+                className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                {PAGE_SIZE_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt} linhas
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={safePage <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-                Anterior
-              </button>
-              <span className="min-w-[92px] text-center font-semibold text-slate-700 dark:text-slate-200">
+              <span className="text-sm text-slate-500 dark:text-slate-400">
                 Página {safePage} de {totalPages}
               </span>
-              <button
-                type="button"
-                disabled={safePage >= totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-              >
-                Próxima
-                <ChevronRight className="h-3.5 w-3.5" />
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setPage(1)}
+                  aria-label="Primeira página"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <ChevronsLeft className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  aria-label="Página anterior"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  aria-label="Próxima página"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPage(totalPages)}
+                  aria-label="Última página"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <ChevronsRight className="h-4 w-4" />
+                </button>
+              </div>
             </div>
           </div>
         </>

@@ -250,6 +250,7 @@ export default function App() {
       case 'finance':
         return (
           <FinanceOverviewPage
+            user={user}
             categories={categories}
             accounts={accounts}
             refreshKey={refreshKey}

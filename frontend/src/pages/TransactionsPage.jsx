@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ChevronLeft,
-  ChevronRight,
   Plus,
   ArrowLeftRight,
   Upload,
@@ -10,11 +8,10 @@ import { api } from '../lib/api';
 import CashFlowTable from '../components/CashFlowTable';
 import TransactionModal from '../components/TransactionModal';
 import OfxImportModal from '../components/OfxImportModal';
+import { Button, MonthNavigationCard } from '../components/ui/Primitives';
 import {
-  formatMonthLabel,
   getCurrentMonthString,
   getLocalDateString,
-  shiftMonth,
 } from '../lib/constants';
 
 export default function TransactionsPage({
@@ -91,77 +88,44 @@ export default function TransactionsPage({
   }
 
   const toolbarLeftSlot = (
-    <div className="flex flex-wrap items-center gap-2">
-      <button
-        type="button"
+    <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap">
+      <Button
         onClick={() => openNewTransaction('income')}
-        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 sm:flex-none"
+        className="w-full bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-500 sm:w-auto"
       >
         <Plus className="h-4 w-4" />
         Nova Receita
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
         onClick={() => openNewTransaction('expense')}
-        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-red-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-red-500 sm:flex-none"
+        className="w-full bg-red-600 text-xs font-semibold text-white hover:bg-red-500 sm:w-auto"
       >
         <Plus className="h-4 w-4" />
         Nova Despesa
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
+        variant="outline"
         onClick={() => openNewTransaction('transfer')}
-        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3.5 py-2 text-xs font-semibold text-sky-700 transition hover:bg-sky-500/25 dark:text-sky-300 sm:flex-none"
+        className="w-full border-sky-500/40 bg-sky-500/15 text-xs font-semibold text-sky-700 hover:bg-sky-500/25 dark:text-sky-300 sm:w-auto"
       >
         <ArrowLeftRight className="h-4 w-4" />
         Transferência
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
+        variant="outline"
         onClick={() => setOfxModalOpen(true)}
-        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-indigo-500 dark:hover:text-indigo-300"
+        className="w-full text-xs font-semibold sm:w-auto"
         title="Importar extrato OFX"
       >
-        <Upload className="h-3.5 w-3.5" />
+        <Upload className="h-4 w-4" />
         Importar OFX
-      </button>
+      </Button>
     </div>
   );
 
   return (
-    <div className="space-y-6">
-      {/* Header (faithful ContaSilva transactions page) */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Lançamentos</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Registre e gerencie suas transações do período.
-          </p>
-        </div>
-
-        {/* Month selector */}
-        <div className="flex items-center gap-1 self-start rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900 sm:self-auto">
-          <button
-            type="button"
-            onClick={() => setMonth((m) => shiftMonth(m, -1))}
-            className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-            aria-label="Mês anterior"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-          <span className="min-w-[138px] text-center text-sm font-semibold">
-            {formatMonthLabel(month)}
-          </span>
-          <button
-            type="button"
-            onClick={() => setMonth((m) => shiftMonth(m, 1))}
-            className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-            aria-label="Próximo mês"
-          >
-            <ChevronRight className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
+    <div className="flex flex-col gap-6">
+      <MonthNavigationCard month={month} onChange={setMonth} />
 
       {error && (
         <div className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-800/70 dark:bg-red-950/50 dark:text-red-300">

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { Calendar, ChevronLeft, ChevronRight, RotateCcw, X } from 'lucide-react';
+import { formatMonthLabel, getCurrentMonthString, shiftMonth } from '../../lib/constants';
 
 function cx(...classes) {
   return classes.filter(Boolean).join(' ');
@@ -387,5 +388,91 @@ export function EmptyState({ media, title, description, className = '', children
       )}
       {children && <div className="mt-4">{children}</div>}
     </div>
+  );
+}
+
+/* ---------- 1:1 port of month-navigation.tsx ---------- */
+export function MonthNavigationCard({ month, onChange }) {
+  const currentMonth = getCurrentMonthString();
+  const isDifferentFromCurrent = month !== currentMonth;
+
+  return (
+    <Card className="sticky top-[4.5rem] z-20 flex w-full flex-row items-center justify-between gap-2 bg-white/85 px-3 py-2.5 backdrop-blur-md dark:bg-slate-900/80 sm:px-4">
+      <div className="flex min-w-0 items-center gap-1">
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-8 w-8"
+          onClick={() => onChange(shiftMonth(month, -1))}
+          aria-label="Mês anterior"
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </Button>
+
+        <div className="flex min-w-[146px] items-center justify-center gap-1.5 px-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
+          <Calendar className="h-4 w-4 shrink-0 text-indigo-500" />
+          <span className="truncate capitalize">{formatMonthLabel(month)}</span>
+        </div>
+
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-8 w-8"
+          onClick={() => onChange(shiftMonth(month, 1))}
+          aria-label="Próximo mês"
+        >
+          <ChevronRight className="h-4 w-4" />
+        </Button>
+      </div>
+
+      {isDifferentFromCurrent && (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => onChange(currentMonth)}
+          className="h-8 gap-1.5 text-xs"
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Mês atual</span>
+        </Button>
+      )}
+    </Card>
+  );
+}
+
+/* ---------- 1:1 port of widget-card.tsx ---------- */
+export function WidgetCard({
+  title,
+  subtitle,
+  icon,
+  action,
+  className = '',
+  contentClassName = '',
+  children,
+}) {
+  return (
+    <Card className={cx('relative flex h-full flex-col gap-2 overflow-hidden', className)}>
+      <CardHeader className="gap-2 pb-2">
+        <div className="flex w-full items-start justify-between gap-2">
+          <div className="min-w-0">
+            <CardTitle className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
+              {icon && <span className="shrink-0 text-indigo-500">{icon}</span>}
+              <span className="truncate">{title}</span>
+            </CardTitle>
+            {subtitle && (
+              <CardDescription className="mt-1 text-xs tracking-tight">
+                {subtitle}
+              </CardDescription>
+            )}
+          </div>
+          {action && <div className="shrink-0">{action}</div>}
+        </div>
+        <Separator className="mt-1" />
+      </CardHeader>
+
+      <CardContent className={cx('flex flex-1 flex-col pt-1', contentClassName)}>
+        {children}
+      </CardContent>
+    </Card>
   );
 }
