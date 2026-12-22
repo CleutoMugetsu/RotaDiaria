@@ -166,6 +166,17 @@ db.exec(`
     UNIQUE(user_id, credit_card_id, period)
   );
 
+  CREATE TABLE IF NOT EXISTS budgets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+    month TEXT NOT NULL,
+    amount REAL NOT NULL CHECK(amount >= 0),
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(user_id, category_id, month)
+  );
+
   CREATE TABLE IF NOT EXISTS transactions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -317,6 +328,8 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_credit_cards_user_id ON credit_cards(user_id);
   CREATE INDEX IF NOT EXISTS idx_card_invoices_user_id ON card_invoices(user_id);
   CREATE INDEX IF NOT EXISTS idx_card_invoices_card_period ON card_invoices(credit_card_id, period);
+  CREATE INDEX IF NOT EXISTS idx_budgets_user_id ON budgets(user_id);
+  CREATE INDEX IF NOT EXISTS idx_budgets_user_month ON budgets(user_id, month);
   CREATE INDEX IF NOT EXISTS idx_transactions_user_id ON transactions(user_id);
   CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(date);
   CREATE INDEX IF NOT EXISTS idx_transactions_account_id ON transactions(account_id);

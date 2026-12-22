@@ -18,6 +18,8 @@ const backupRouter = require('./routes/backup');
 const accountsRouter = require('./routes/accounts');
 const creditCardsRouter = require('./routes/creditCards');
 const transactionsRouter = require('./routes/transactions');
+const budgetsRouter = require('./routes/budgets');
+const financeAnalyticsRouter = require('./routes/financeAnalytics');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -53,6 +55,8 @@ app.use('/api/backup', requireAuth, backupRouter);
 app.use('/api/accounts', requireAuth, accountsRouter);
 app.use('/api/credit-cards', requireAuth, creditCardsRouter);
 app.use('/api/transactions', requireAuth, transactionsRouter);
+app.use('/api/budgets', requireAuth, budgetsRouter);
+app.use('/api/finance', requireAuth, financeAnalyticsRouter);
 
 app.use('/api/*', (_req, res) => {
   res.status(404).json({ error: 'Endpoint da API não encontrado.' });

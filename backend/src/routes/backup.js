@@ -7,10 +7,11 @@ const router = express.Router();
 router.get('/export', (req, res) => {
   const uid = req.userId;
   const payload = {
-    version: 4,
+    version: 5,
     exported_at: new Date().toISOString(),
     data: {
       categories: db.prepare('SELECT * FROM categories WHERE user_id = ? ORDER BY id ASC').all(uid),
+      budgets: db.prepare('SELECT * FROM budgets WHERE user_id = ? ORDER BY id ASC').all(uid),
       tasks: db.prepare('SELECT * FROM tasks WHERE user_id = ? ORDER BY id ASC').all(uid),
       task_comments: db
         .prepare('SELECT * FROM task_comments WHERE user_id = ? ORDER BY id ASC')
@@ -64,6 +65,7 @@ router.post('/import', (req, res) => {
   const accounts = Array.isArray(data.accounts) ? data.accounts : [];
   const creditCards = Array.isArray(data.credit_cards) ? data.credit_cards : [];
   const cardInvoices = Array.isArray(data.card_invoices) ? data.card_invoices : [];
+  const budgets = Array.isArray(data.budgets) ? data.budgets : [];
   const transactions = Array.isArray(data.transactions) ? data.transactions : [];
 
   const restore = db.transaction(() => {
@@ -73,6 +75,7 @@ router.post('/import', (req, res) => {
     // Delete strictly this user's data
     db.prepare('DELETE FROM transactions WHERE user_id = ?').run(uid);
     db.prepare('DELETE FROM card_invoices WHERE user_id = ?').run(uid);
+    db.prepare('DELETE FROM budgets WHERE user_id = ?').run(uid);
     db.prepare('DELETE FROM routine_logs WHERE user_id = ?').run(uid);
     db.prepare('DELETE FROM task_comments WHERE user_id = ?').run(uid);
     db.prepare('DELETE FROM tasks WHERE user_id = ?').run(uid);
@@ -267,6 +270,23 @@ router.post('/import', (req, res) => {
       );
     }
 
+    const insertBudget = db.prepare(`
+      INSERT OR IGNORE INTO budgets (user_id, category_id, month, amount, created_at, updated_at)
+      VALUES (?, ?, ?, ?, COALESCE(?, datetime('now')), COALESCE(?, datetime('now')))
+    `);
+    for (const b of budgets) {
+      const mappedCategoryId = categoryIdMap.get(b.category_id);
+      if (!mappedCategoryId || !b.month) continue;
+      insertBudget.run(
+        uid,
+        mappedCategoryId,
+        String(b.month),
+        Math.max(0, Number(b.amount) || 0),
+        b.created_at || null,
+        b.updated_at || null
+      );
+    }
+
     const catCount = db
       .prepare('SELECT COUNT(*) AS count FROM categories WHERE user_id = ?')
       .get(uid).count;
@@ -294,6 +314,7 @@ router.post('/import', (req, res) => {
       accounts: db.prepare('SELECT COUNT(*) AS count FROM accounts WHERE user_id = ?').get(uid).count,
       credit_cards: db.prepare('SELECT COUNT(*) AS count FROM credit_cards WHERE user_id = ?').get(uid).count,
       card_invoices: db.prepare('SELECT COUNT(*) AS count FROM card_invoices WHERE user_id = ?').get(uid).count,
+      budgets: db.prepare('SELECT COUNT(*) AS count FROM budgets WHERE user_id = ?').get(uid).count,
       transactions: db.prepare('SELECT COUNT(*) AS count FROM transactions WHERE user_id = ?').get(uid).count,
     },
   });
