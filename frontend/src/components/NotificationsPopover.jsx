@@ -73,7 +73,7 @@ export default function NotificationsPopover({
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-start justify-center bg-slate-950/60 p-4 pt-16 backdrop-blur-sm lg:justify-start lg:pl-[272px] lg:pt-20"
+      className="fixed inset-0 z-[70] flex items-start justify-center bg-slate-950/60 p-4 pt-16 backdrop-blur-sm lg:justify-end lg:pr-6 lg:pt-[72px]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

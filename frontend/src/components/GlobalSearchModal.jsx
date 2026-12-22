@@ -6,6 +6,7 @@ import {
   CheckSquare,
   Wallet,
   Tags,
+  ShoppingBag,
   Loader2,
   CornerDownLeft,
   ArrowUp,
@@ -25,6 +26,7 @@ const EMPTY_RESULTS = {
   routines: [],
   transactions: [],
   categories: [],
+  future_purchases: [],
   total: 0,
 };
 
@@ -35,6 +37,7 @@ export default function GlobalSearchModal({
   onSelectRoutine,
   onSelectTransaction,
   onSelectCategory,
+  onSelectFuturePurchase,
 }) {
   const { maskCurrency } = usePrivacy();
   const [query, setQuery] = useState('');
@@ -98,6 +101,9 @@ export default function GlobalSearchModal({
     results.tasks.forEach((item) => list.push({ group: 'task', item }));
     results.routines.forEach((item) => list.push({ group: 'routine', item }));
     results.transactions.forEach((item) => list.push({ group: 'transaction', item }));
+    (results.future_purchases || []).forEach((item) =>
+      list.push({ group: 'future_purchase', item })
+    );
     results.categories.forEach((item) => list.push({ group: 'category', item }));
     return list;
   }, [results]);
@@ -108,6 +114,7 @@ export default function GlobalSearchModal({
     if (entry.group === 'task') onSelectTask?.(entry.item);
     else if (entry.group === 'routine') onSelectRoutine?.(entry.item);
     else if (entry.group === 'transaction') onSelectTransaction?.(entry.item);
+    else if (entry.group === 'future_purchase') onSelectFuturePurchase?.(entry.item);
     else if (entry.group === 'category') onSelectCategory?.(entry.item);
   }
 
@@ -372,6 +379,49 @@ export default function GlobalSearchModal({
                             {isTransfer
                               ? maskCurrency(tx.amount)
                               : maskCurrency(tx.amount, { signed: true, isIncome })}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Future Purchases */}
+              {(results.future_purchases || []).length > 0 && (
+                <div>
+                  <p className="flex items-center gap-1.5 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <ShoppingBag className="h-3.5 w-3.5 text-pink-500" />
+                    Compras Futuras ({results.future_purchases.length})
+                  </p>
+                  <div className="space-y-0.5">
+                    {results.future_purchases.map((fp) => {
+                      const idx = runningIndex++;
+                      const isActive = idx === activeIndex;
+                      return (
+                        <button
+                          key={`fp-${fp.id}`}
+                          ref={(el) => {
+                            itemRefs.current[idx] = el;
+                          }}
+                          type="button"
+                          onMouseEnter={() => setActiveIndex(idx)}
+                          onClick={() => activateEntry({ group: 'future_purchase', item: fp })}
+                          className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition ${
+                            isActive
+                              ? 'bg-indigo-600/15 text-indigo-900 dark:bg-indigo-500/20 dark:text-indigo-100'
+                              : 'hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold">{fp.title}</p>
+                            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                              {fp.category_name || 'Sem categoria'} •{' '}
+                              {fp.status === 'purchased' ? 'Já finalizada' : 'Planejada'}
+                            </p>
+                          </div>
+                          <span className="shrink-0 text-xs font-bold tabular-nums text-pink-600 dark:text-pink-400">
+                            {maskCurrency(fp.estimated_price)}
                           </span>
                         </button>
                       );

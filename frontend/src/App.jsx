@@ -6,18 +6,22 @@ import TaskModal from './components/TaskModal';
 import BackupModal from './components/BackupModal';
 import GlobalSearchModal from './components/GlobalSearchModal';
 import NotificationsPopover from './components/NotificationsPopover';
+import ChangelogModal from './components/ChangelogModal';
+import FeedbackModal from './components/FeedbackModal';
 import AuthPage from './pages/AuthPage';
 import DashboardPage from './pages/DashboardPage';
-import RoutinesPage from './pages/RoutinesPage';
-import TicketsPage from './pages/TicketsPage';
-import CalendarPage from './pages/CalendarPage';
-import FinancePage from './pages/FinancePage';
-import CategoriesPage from './pages/CategoriesPage';
+import RoutineHubPage from './pages/RoutineHubPage';
+import FinanceOverviewPage from './pages/FinanceOverviewPage';
+import TransactionsPage from './pages/TransactionsPage';
+import AccountsCardsPage from './pages/AccountsCardsPage';
+import FuturePurchasesPage from './pages/FuturePurchasesPage';
 import SettingsPage from './pages/SettingsPage';
 
 export default function App() {
   const { user, loading: authLoading, logout } = useAuth();
   const [activePage, setActivePage] = useState('dashboard');
+  const [routineSubTab, setRoutineSubTab] = useState('daily'); // 'daily' | 'tickets' | 'calendar'
+  const [settingsTab, setSettingsTab] = useState('categories'); // 'categories' | 'preferences' | 'backup' | 'users'
   const [categories, setCategories] = useState([]);
   const [accounts, setAccounts] = useState([]);
   const [creditCards, setCreditCards] = useState([]);
@@ -38,9 +42,12 @@ export default function App() {
   const [backupModalOpen, setBackupModalOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [changelogOpen, setChangelogOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [notificationsSummary, setNotificationsSummary] = useState(null);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
-  const [financeFocus, setFinanceFocus] = useState(null);
+  const [transactionFocus, setTransactionFocus] = useState(null);
+  const [financesFocusMonth, setFinancesFocusMonth] = useState(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -91,7 +98,11 @@ export default function App() {
       setNotificationsSummary(null);
       setSearchOpen(false);
       setNotificationsOpen(false);
+      setChangelogOpen(false);
+      setFeedbackOpen(false);
       setActivePage('dashboard');
+      setRoutineSubTab('daily');
+      setSettingsTab('categories');
     }
   }, [user, loadSharedData]);
 
@@ -115,9 +126,60 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [user]);
 
+  function bumpRefresh() {
+    setRefreshKey((k) => k + 1);
+  }
+
+  async function handleDataChanged() {
+    await loadSharedData();
+    bumpRefresh();
+  }
+
+  // Maps both new top-nav keys and legacy sub-route shortcuts cleanly
+  function navigateTo(target) {
+    if (target === 'routines') {
+      setRoutineSubTab('daily');
+      setActivePage('routine');
+      return;
+    }
+    if (target === 'tickets') {
+      setRoutineSubTab('tickets');
+      setActivePage('routine');
+      return;
+    }
+    if (target === 'calendar') {
+      setRoutineSubTab('calendar');
+      setActivePage('routine');
+      return;
+    }
+    if (target === 'categories') {
+      setSettingsTab('categories');
+      setActivePage('settings');
+      return;
+    }
+    if (target === 'settings') {
+      setActivePage('settings');
+      return;
+    }
+    setActivePage(target);
+  }
+
+  function openNewRecord(defaults = null) {
+    setTaskModalState({ isOpen: true, task: null, defaults });
+  }
+
+  function openEditTask(task) {
+    setTaskModalState({ isOpen: true, task, defaults: null });
+  }
+
+  function closeTaskModal() {
+    setTaskModalState({ isOpen: false, task: null, defaults: null });
+  }
+
   async function handleOpenTaskById(taskOrId) {
     const id = typeof taskOrId === 'object' ? taskOrId?.id : taskOrId;
-    setActivePage('tickets');
+    setRoutineSubTab('tickets');
+    setActivePage('routine');
     if (!id) return;
     try {
       const fullTask = await api.getTask(id);
@@ -131,42 +193,20 @@ export default function App() {
 
   function handleOpenTransactionFocus(tx) {
     const month = tx?.date ? String(tx.date).slice(0, 7) : null;
-    setFinanceFocus({
+    setTransactionFocus({
       month,
       search: tx?.description || '',
       nonce: Date.now(),
     });
-    setActivePage('finance');
+    setActivePage('transactions');
   }
 
   function handleOpenInvoiceFocus(inv) {
-    setFinanceFocus({
+    setFinancesFocusMonth({
       month: inv?.period || null,
-      search: '',
       nonce: Date.now(),
     });
-    setActivePage('finance');
-  }
-
-  function bumpRefresh() {
-    setRefreshKey((k) => k + 1);
-  }
-
-  async function handleDataChanged() {
-    await loadSharedData();
-    bumpRefresh();
-  }
-
-  function openNewRecord(defaults = null) {
-    setTaskModalState({ isOpen: true, task: null, defaults });
-  }
-
-  function openEditTask(task) {
-    setTaskModalState({ isOpen: true, task, defaults: null });
-  }
-
-  function closeTaskModal() {
-    setTaskModalState({ isOpen: false, task: null, defaults: null });
+    setActivePage('finances');
   }
 
   if (authLoading) {
@@ -185,21 +225,11 @@ export default function App() {
 
   function renderPage() {
     switch (activePage) {
-      case 'routines':
-        return <RoutinesPage categories={taskCategories} refreshKey={refreshKey} />;
-      case 'tickets':
+      case 'routine':
         return (
-          <TicketsPage
-            categories={taskCategories}
-            refreshKey={refreshKey}
-            onEditTask={openEditTask}
-            onNewRecord={openNewRecord}
-            onDataChanged={bumpRefresh}
-          />
-        );
-      case 'calendar':
-        return (
-          <CalendarPage
+          <RoutineHubPage
+            activeSubTab={routineSubTab}
+            onSubTabChange={setRoutineSubTab}
             categories={taskCategories}
             refreshKey={refreshKey}
             onEditTask={openEditTask}
@@ -209,29 +239,56 @@ export default function App() {
         );
       case 'finance':
         return (
-          <FinancePage
+          <FinanceOverviewPage
+            categories={categories}
+            accounts={accounts}
+            refreshKey={refreshKey}
+            onFinanceChanged={handleDataChanged}
+            onNavigate={navigateTo}
+          />
+        );
+      case 'transactions':
+        return (
+          <TransactionsPage
             categories={categories}
             accounts={accounts}
             creditCards={creditCards}
             refreshKey={refreshKey}
-            focusTarget={financeFocus}
+            focusTarget={transactionFocus}
             onFinanceChanged={handleDataChanged}
-            onNavigateTickets={() => setActivePage('tickets')}
+            onNavigateTickets={() => navigateTo('tickets')}
           />
         );
-      case 'categories':
-        return <CategoriesPage categories={categories} onChanged={handleDataChanged} />;
-      case 'settings':
-        return user?.role === 'admin' ? (
-          <SettingsPage currentUser={user} />
-        ) : (
-          <DashboardPage
-            categories={taskCategories}
+      case 'finances':
+        return (
+          <AccountsCardsPage
+            accounts={accounts}
             refreshKey={refreshKey}
-            onNavigate={setActivePage}
-            onEditTask={openEditTask}
-            onNewRecord={openNewRecord}
-            onDataChanged={handleDataChanged}
+            focusMonth={financesFocusMonth}
+            onFinanceChanged={handleDataChanged}
+          />
+        );
+      case 'wishlist':
+        return (
+          <FuturePurchasesPage
+            categories={categories}
+            accounts={accounts}
+            creditCards={creditCards}
+            refreshKey={refreshKey}
+            onChanged={handleDataChanged}
+          />
+        );
+      case 'settings':
+        return (
+          <SettingsPage
+            currentUser={user}
+            categories={categories}
+            activeTab={settingsTab}
+            onTabChange={setSettingsTab}
+            onCategoriesChanged={handleDataChanged}
+            onOpenBackup={() => setBackupModalOpen(true)}
+            darkMode={darkMode}
+            onToggleDarkMode={() => setDarkMode((d) => !d)}
           />
         );
       case 'dashboard':
@@ -240,7 +297,7 @@ export default function App() {
           <DashboardPage
             categories={taskCategories}
             refreshKey={refreshKey}
-            onNavigate={setActivePage}
+            onNavigate={navigateTo}
             onEditTask={openEditTask}
             onNewRecord={openNewRecord}
             onDataChanged={handleDataChanged}
@@ -252,9 +309,8 @@ export default function App() {
   return (
     <Layout
       activePage={activePage}
-      onNavigate={setActivePage}
+      onNavigate={navigateTo}
       onNewRecord={() => openNewRecord()}
-      onOpenBackup={() => setBackupModalOpen(true)}
       onOpenSearch={() => {
         setNotificationsOpen(false);
         setSearchOpen(true);
@@ -264,11 +320,11 @@ export default function App() {
         setNotificationsOpen(true);
         loadNotifications();
       }}
+      onOpenChangelog={() => setChangelogOpen(true)}
+      onOpenFeedback={() => setFeedbackOpen(true)}
       notificationCounts={notificationsSummary?.counts}
       user={user}
       onLogout={logout}
-      darkMode={darkMode}
-      onToggleDarkMode={() => setDarkMode((d) => !d)}
     >
       {renderPage()}
 
@@ -294,9 +350,10 @@ export default function App() {
         isOpen={searchOpen}
         onClose={() => setSearchOpen(false)}
         onSelectTask={handleOpenTaskById}
-        onSelectRoutine={() => setActivePage('routines')}
+        onSelectRoutine={() => navigateTo('routines')}
         onSelectTransaction={handleOpenTransactionFocus}
-        onSelectCategory={() => setActivePage('categories')}
+        onSelectCategory={() => navigateTo('categories')}
+        onSelectFuturePurchase={() => navigateTo('wishlist')}
       />
 
       <NotificationsPopover
@@ -309,6 +366,10 @@ export default function App() {
         onSelectTransaction={handleOpenTransactionFocus}
         onSelectInvoice={handleOpenInvoiceFocus}
       />
+
+      <ChangelogModal isOpen={changelogOpen} onClose={() => setChangelogOpen(false)} />
+
+      <FeedbackModal isOpen={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
     </Layout>
   );
 }

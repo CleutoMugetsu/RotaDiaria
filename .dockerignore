@@ -4,7 +4,8 @@ node_modules
 .gitignore
 data
 frontend/dist
-docs
+docs/*
+!docs/CHANGELOG.md
 *.log
 .env
 _referencia_financeiro

@@ -238,6 +238,18 @@ export const api = {
   commitOfxImport: (payload) =>
     request('/finance/ofx/commit', { method: 'POST', body: payload }),
 
+  // Wishlist: Future Purchases
+  getFuturePurchases: (params) => request(`/future-purchases${buildQuery(params)}`),
+  createFuturePurchase: (payload) => request('/future-purchases', { method: 'POST', body: payload }),
+  updateFuturePurchase: (id, payload) =>
+    request(`/future-purchases/${id}`, { method: 'PUT', body: payload }),
+  convertFuturePurchase: (id, payload) =>
+    request(`/future-purchases/${id}/convert`, { method: 'POST', body: payload }),
+  deleteFuturePurchase: (id) => request(`/future-purchases/${id}`, { method: 'DELETE' }),
+
+  // Changelog
+  getChangelog: () => request('/changelog'),
+
   // Finance: Accounts
   getAccounts: () => request('/accounts'),
   createAccount: (payload) => request('/accounts', { method: 'POST', body: payload }),
