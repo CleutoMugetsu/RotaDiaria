@@ -12,6 +12,7 @@ import {
   Moon,
   Tags,
   Layers,
+  Database,
 } from 'lucide-react';
 
 const NAV_ITEMS = [
@@ -27,6 +28,7 @@ export default function Layout({
   onNavigate,
   onNewRecord,
   onOpenCategories,
+  onOpenBackup,
   darkMode,
   onToggleDarkMode,
   children,
@@ -125,6 +127,18 @@ export default function Layout({
           >
             <Tags className="h-4 w-4" />
             <span>Categorias</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileOpen(false);
+              onOpenBackup();
+            }}
+            className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+          >
+            <Database className="h-4 w-4" />
+            <span>Backup</span>
           </button>
 
           <button

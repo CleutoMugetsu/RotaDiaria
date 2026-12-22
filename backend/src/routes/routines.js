@@ -9,7 +9,7 @@ function isValidDateString(value) {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
 
-function getRoutineSummaryForDate(date) {
+function getRoutineSummaryForDate(userId, date) {
   const row = db
     .prepare(`
       SELECT
@@ -17,10 +17,10 @@ function getRoutineSummaryForDate(date) {
         COALESCE(SUM(CASE WHEN rl.completed = 1 THEN 1 ELSE 0 END), 0) AS completed
       FROM daily_routines r
       LEFT JOIN routine_logs rl
-        ON rl.routine_id = r.id AND rl.date = ?
-      WHERE r.active = 1
+        ON rl.routine_id = r.id AND rl.date = ? AND rl.user_id = ?
+      WHERE r.user_id = ? AND r.active = 1
     `)
-    .get(date);
+    .get(date, userId, userId);
 
   const total = row?.total || 0;
   const completed = row?.completed || 0;
@@ -31,15 +31,13 @@ function getRoutineSummaryForDate(date) {
 
 router.get('/', (req, res) => {
   const { active } = req.query;
-  let sql = `
-    SELECT * FROM daily_routines
-  `;
-  const params = [];
+  let sql = 'SELECT * FROM daily_routines WHERE user_id = ?';
+  const params = [req.userId];
 
   if (active === 'true' || active === '1') {
-    sql += ' WHERE active = 1';
+    sql += ' AND active = 1';
   } else if (active === 'false' || active === '0') {
-    sql += ' WHERE active = 0';
+    sql += ' AND active = 0';
   }
 
   sql += `
@@ -79,8 +77,8 @@ router.get('/today', (req, res) => {
         COALESCE(rl.completed, 0) AS completed
       FROM daily_routines r
       LEFT JOIN routine_logs rl
-        ON rl.routine_id = r.id AND rl.date = ?
-      WHERE r.active = 1
+        ON rl.routine_id = r.id AND rl.date = ? AND rl.user_id = ?
+      WHERE r.user_id = ? AND r.active = 1
       ORDER BY
         CASE r.time_of_day
           WHEN 'manhã' THEN 1
@@ -90,7 +88,7 @@ router.get('/today', (req, res) => {
         END ASC,
         r.id ASC
     `)
-    .all(date)
+    .all(date, req.userId, req.userId)
     .map((r) => ({
       ...r,
       active: Boolean(r.active),
@@ -113,8 +111,8 @@ router.get('/history', (req, res) => {
   const days = Number.isFinite(rawDays) ? Math.min(90, Math.max(1, Math.floor(rawDays))) : 7;
 
   const activeCountRow = db
-    .prepare('SELECT COUNT(*) AS total FROM daily_routines WHERE active = 1')
-    .get();
+    .prepare('SELECT COUNT(*) AS total FROM daily_routines WHERE user_id = ? AND active = 1')
+    .get(req.userId);
   const activeTotal = activeCountRow?.total || 0;
 
   const history = [];
@@ -125,14 +123,14 @@ router.get('/history', (req, res) => {
     SELECT COUNT(*) AS completed
     FROM routine_logs rl
     INNER JOIN daily_routines r ON r.id = rl.routine_id
-    WHERE rl.date = ? AND rl.completed = 1 AND r.active = 1
+    WHERE rl.user_id = ? AND r.user_id = ? AND rl.date = ? AND rl.completed = 1 AND r.active = 1
   `);
 
   for (let i = days - 1; i >= 0; i -= 1) {
     const d = new Date(today);
     d.setDate(today.getDate() - i);
     const dateStr = getLocalDateString(d);
-    const completed = countCompletedStmt.get(dateStr)?.completed || 0;
+    const completed = countCompletedStmt.get(req.userId, req.userId, dateStr)?.completed || 0;
     const percentage = activeTotal > 0 ? Math.round((completed / activeTotal) * 100) : 0;
 
     history.push({
@@ -163,12 +161,14 @@ router.post('/', (req, res) => {
   }
 
   const result = db
-    .prepare('INSERT INTO daily_routines (title, category, time_of_day, active) VALUES (?, ?, ?, ?)')
-    .run(title, category, timeOfDay, active);
+    .prepare(
+      'INSERT INTO daily_routines (user_id, title, category, time_of_day, active) VALUES (?, ?, ?, ?, ?)'
+    )
+    .run(req.userId, title, category, timeOfDay, active);
 
   const created = db
-    .prepare('SELECT * FROM daily_routines WHERE id = ?')
-    .get(result.lastInsertRowid);
+    .prepare('SELECT * FROM daily_routines WHERE id = ? AND user_id = ?')
+    .get(result.lastInsertRowid, req.userId);
 
   return res.status(201).json({
     ...created,
@@ -182,7 +182,9 @@ router.put('/:id', (req, res) => {
     return res.status(400).json({ error: 'ID inválido.' });
   }
 
-  const existing = db.prepare('SELECT * FROM daily_routines WHERE id = ?').get(id);
+  const existing = db
+    .prepare('SELECT * FROM daily_routines WHERE id = ? AND user_id = ?')
+    .get(id, req.userId);
   if (!existing) {
     return res.status(404).json({ error: 'Rotina não encontrada.' });
   }
@@ -211,10 +213,13 @@ router.put('/:id', (req, res) => {
   db.prepare(`
     UPDATE daily_routines
     SET title = ?, category = ?, time_of_day = ?, active = ?
-    WHERE id = ?
-  `).run(title, category, timeOfDay, active, id);
+    WHERE id = ? AND user_id = ?
+  `).run(title, category, timeOfDay, active, id, req.userId);
 
-  const updated = db.prepare('SELECT * FROM daily_routines WHERE id = ?').get(id);
+  const updated = db
+    .prepare('SELECT * FROM daily_routines WHERE id = ? AND user_id = ?')
+    .get(id, req.userId);
+
   return res.json({
     ...updated,
     active: Boolean(updated.active),
@@ -227,7 +232,10 @@ router.delete('/:id', (req, res) => {
     return res.status(400).json({ error: 'ID inválido.' });
   }
 
-  const result = db.prepare('DELETE FROM daily_routines WHERE id = ?').run(id);
+  const result = db
+    .prepare('DELETE FROM daily_routines WHERE id = ? AND user_id = ?')
+    .run(id, req.userId);
+
   if (result.changes === 0) {
     return res.status(404).json({ error: 'Rotina não encontrada.' });
   }
@@ -241,7 +249,9 @@ router.post('/:id/toggle', (req, res) => {
     return res.status(400).json({ error: 'ID inválido.' });
   }
 
-  const existingRoutine = db.prepare('SELECT * FROM daily_routines WHERE id = ?').get(id);
+  const existingRoutine = db
+    .prepare('SELECT * FROM daily_routines WHERE id = ? AND user_id = ?')
+    .get(id, req.userId);
   if (!existingRoutine) {
     return res.status(404).json({ error: 'Rotina não encontrada.' });
   }
@@ -256,18 +266,18 @@ router.post('/:id/toggle', (req, res) => {
     completed = req.body.completed ? 1 : 0;
   } else {
     const existingLog = db
-      .prepare('SELECT completed FROM routine_logs WHERE routine_id = ? AND date = ?')
-      .get(id, date);
+      .prepare('SELECT completed FROM routine_logs WHERE routine_id = ? AND date = ? AND user_id = ?')
+      .get(id, date, req.userId);
     completed = existingLog && existingLog.completed ? 0 : 1;
   }
 
   db.prepare(`
-    INSERT INTO routine_logs (routine_id, date, completed)
-    VALUES (?, ?, ?)
-    ON CONFLICT(routine_id, date) DO UPDATE SET completed = excluded.completed
-  `).run(id, date, completed);
+    INSERT INTO routine_logs (user_id, routine_id, date, completed)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(routine_id, date) DO UPDATE SET completed = excluded.completed, user_id = excluded.user_id
+  `).run(req.userId, id, date, completed);
 
-  const summary = getRoutineSummaryForDate(date);
+  const summary = getRoutineSummaryForDate(req.userId, date);
   return res.json({
     routine_id: id,
     date,

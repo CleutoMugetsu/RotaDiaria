@@ -8,6 +8,7 @@ import {
   X,
   ArrowRight,
   ArrowLeft,
+  MessageSquare,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import {
@@ -252,7 +253,18 @@ export default function TicketsPage({
                           #{task.id}
                         </td>
                         <td className="max-w-xs px-4 py-3">
-                          <p className="truncate font-semibold">{task.title}</p>
+                          <div className="flex items-center gap-2">
+                            <p className="truncate font-semibold">{task.title}</p>
+                            {task.comments_count > 0 && (
+                              <span
+                                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-300"
+                                title={`${task.comments_count} acompanhamento(s)`}
+                              >
+                                <MessageSquare className="h-2.5 w-2.5" />
+                                {task.comments_count}
+                              </span>
+                            )}
+                          </div>
                           {task.amount !== null && task.amount !== undefined && (
                             <p className="text-xs text-amber-600 dark:text-amber-400">
                               {formatCurrency(task.amount)}
@@ -383,16 +395,27 @@ export default function TicketsPage({
                           </div>
 
                           <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5 dark:border-slate-800">
-                            <span
-                              className={`inline-flex items-center gap-1 text-[11px] ${
-                                overdue
-                                  ? 'font-semibold text-red-600 dark:text-red-400'
-                                  : 'text-slate-500 dark:text-slate-400'
-                              }`}
-                            >
-                              <Clock className="h-3 w-3" />
-                              {formatDate(task.due_date)}
-                            </span>
+                            <div className="flex items-center gap-2.5">
+                              <span
+                                className={`inline-flex items-center gap-1 text-[11px] ${
+                                  overdue
+                                    ? 'font-semibold text-red-600 dark:text-red-400'
+                                    : 'text-slate-500 dark:text-slate-400'
+                                }`}
+                              >
+                                <Clock className="h-3 w-3" />
+                                {formatDate(task.due_date)}
+                              </span>
+                              {task.comments_count > 0 && (
+                                <span
+                                  className="inline-flex items-center gap-1 text-[11px] text-slate-400"
+                                  title={`${task.comments_count} acompanhamento(s)`}
+                                >
+                                  <MessageSquare className="h-3 w-3" />
+                                  {task.comments_count}
+                                </span>
+                              )}
+                            </div>
 
                             <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                               {colIndex > 0 && (

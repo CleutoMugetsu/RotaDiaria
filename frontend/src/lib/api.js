@@ -68,6 +68,18 @@ export const api = {
     }),
   deleteTask: (id) => request(`/tasks/${id}`, { method: 'DELETE' }),
 
+  // Task Comments (GLPI follow-ups)
+  getTaskComments: (taskId) => request(`/tasks/${taskId}/comments`),
+  createTaskComment: (taskId, content) =>
+    request(`/tasks/${taskId}/comments`, { method: 'POST', body: { content } }),
+  deleteTaskComment: (taskId, commentId) =>
+    request(`/tasks/${taskId}/comments/${commentId}`, { method: 'DELETE' }),
+
+  // Backup & Restore
+  backupExportUrl: `${API_BASE}/backup/export`,
+  backupSqliteUrl: `${API_BASE}/backup/sqlite`,
+  importBackup: (payload) => request('/backup/import', { method: 'POST', body: payload }),
+
   // Daily Routines
   getRoutines: (params) => request(`/routines${buildQuery(params)}`),
   getRoutinesToday: (date) => request(`/routines/today${buildQuery({ date })}`),

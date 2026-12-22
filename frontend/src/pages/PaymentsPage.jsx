@@ -7,6 +7,8 @@ import {
   Clock,
   Wallet,
   RotateCcw,
+  Repeat,
+  X,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import {
@@ -31,6 +33,7 @@ export default function PaymentsPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState(null);
+  const [notice, setNotice] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -82,7 +85,12 @@ export default function PaymentsPage({
     const nextPaid = !item.is_paid;
     try {
       setBusyId(item.id);
-      await api.toggleTaskPaid(item.id, nextPaid);
+      const res = await api.toggleTaskPaid(item.id, nextPaid);
+      if (res?.next_occurrence) {
+        setNotice(
+          `Próxima cobrança recorrente de "${res.next_occurrence.title}" agendada automaticamente para ${formatDate(res.next_occurrence.due_date)}.`
+        );
+      }
       await load();
       onDataChanged?.();
     } catch (err) {
@@ -159,6 +167,23 @@ export default function PaymentsPage({
       {error && (
         <div className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-800/70 dark:bg-red-950/50 dark:text-red-300">
           {error}
+        </div>
+      )}
+
+      {notice && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300">
+          <div className="flex items-center gap-2">
+            <Repeat className="h-4 w-4 shrink-0" />
+            <span>{notice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setNotice('')}
+            className="rounded-lg p-1 hover:bg-emerald-500/20"
+            aria-label="Fechar aviso"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
       )}
 
@@ -242,6 +267,12 @@ export default function PaymentsPage({
                         {item.title}
                       </p>
                       <PriorityBadge priority={item.priority} compact />
+                      {item.is_recurring && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-semibold text-indigo-600 dark:text-indigo-300">
+                          <Repeat className="h-3 w-3" />
+                          Recorrente
+                        </span>
+                      )}
                       {overdue && (
                         <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase text-red-600 dark:text-red-400">
                           Vencido

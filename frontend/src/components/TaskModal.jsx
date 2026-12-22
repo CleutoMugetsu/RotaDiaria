@@ -1,5 +1,14 @@
-import { useEffect, useState } from 'react';
-import { X, Trash2, CheckCircle2, Clock, AlertCircle } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  X,
+  Trash2,
+  CheckCircle2,
+  Clock,
+  AlertCircle,
+  MessageSquare,
+  Send,
+  Repeat,
+} from 'lucide-react';
 import { api } from '../lib/api';
 import {
   PRIORITY_LIST,
@@ -17,12 +26,28 @@ const EMPTY_FORM = {
   due_date: '',
   amount: '',
   is_paid: false,
+  is_recurring: false,
+  recurrence_day: '',
 };
 
 function inferType(category) {
   if (category === 'Pagamentos') return 'payment';
   if (category === 'Datas Importantes') return 'event';
   return 'ticket';
+}
+
+function formatDateTime(value) {
+  if (!value) return '';
+  const normalized = value.includes('T') ? value : `${value.replace(' ', 'T')}Z`;
+  const dt = new Date(normalized);
+  if (Number.isNaN(dt.getTime())) return value;
+  return new Intl.DateTimeFormat('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(dt);
 }
 
 export default function TaskModal({
@@ -34,17 +59,38 @@ export default function TaskModal({
   defaults = null,
 }) {
   const [form, setForm] = useState(EMPTY_FORM);
+  const [activeTab, setActiveTab] = useState('details'); // 'details' | 'comments'
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState('');
 
+  // Comments state
+  const [comments, setComments] = useState([]);
+  const [loadingComments, setLoadingComments] = useState(false);
+  const [newComment, setNewComment] = useState('');
+  const [sendingComment, setSendingComment] = useState(false);
+
   const isEditing = Boolean(initialTask?.id);
+
+  const loadComments = useCallback(async (taskId) => {
+    try {
+      setLoadingComments(true);
+      const list = await api.getTaskComments(taskId);
+      setComments(list || []);
+    } catch (err) {
+      setError(err.message || 'Erro ao carregar acompanhamentos.');
+    } finally {
+      setLoadingComments(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
     setError('');
     setConfirmDelete(false);
+    setActiveTab('details');
+    setNewComment('');
 
     if (initialTask) {
       setForm({
@@ -60,9 +106,16 @@ export default function TaskModal({
             ? String(initialTask.amount)
             : '',
         is_paid: Boolean(initialTask.is_paid),
+        is_recurring: Boolean(initialTask.is_recurring),
+        recurrence_day:
+          initialTask.recurrence_day !== null && initialTask.recurrence_day !== undefined
+            ? String(initialTask.recurrence_day)
+            : '',
       });
+      loadComments(initialTask.id);
     } else {
       const defaultCategory = defaults?.category || categories[0]?.name || 'Casa';
+      setComments([]);
       setForm({
         ...EMPTY_FORM,
         category: defaultCategory,
@@ -72,7 +125,7 @@ export default function TaskModal({
         status: defaults?.status || 'open',
       });
     }
-  }, [isOpen, initialTask, defaults, categories]);
+  }, [isOpen, initialTask, defaults, categories, loadComments]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -122,6 +175,11 @@ export default function TaskModal({
       due_date: form.due_date || null,
       amount: showPaymentFields && form.amount !== '' ? Number(form.amount) : null,
       is_paid: showPaymentFields ? Boolean(form.is_paid) : false,
+      is_recurring: showPaymentFields ? Boolean(form.is_recurring) : false,
+      recurrence_day:
+        showPaymentFields && form.is_recurring && form.recurrence_day !== ''
+          ? Number(form.recurrence_day)
+          : null,
     };
 
     try {
@@ -152,6 +210,35 @@ export default function TaskModal({
     }
   }
 
+  async function handleAddComment(e) {
+    e.preventDefault();
+    if (!isEditing || !newComment.trim()) return;
+    setError('');
+    try {
+      setSendingComment(true);
+      const created = await api.createTaskComment(initialTask.id, newComment.trim());
+      setComments((prev) => [...prev, created]);
+      setNewComment('');
+      onSaved?.(initialTask);
+    } catch (err) {
+      setError(err.message || 'Erro ao adicionar acompanhamento.');
+    } finally {
+      setSendingComment(false);
+    }
+  }
+
+  async function handleDeleteComment(commentId) {
+    if (!isEditing) return;
+    setError('');
+    try {
+      await api.deleteTaskComment(initialTask.id, commentId);
+      setComments((prev) => prev.filter((c) => c.id !== commentId));
+      onSaved?.(initialTask);
+    } catch (err) {
+      setError(err.message || 'Erro ao excluir acompanhamento.');
+    }
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
@@ -179,236 +266,384 @@ export default function TaskModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="max-h-[80vh] space-y-4 overflow-y-auto px-6 py-5">
-          {error && (
-            <div className="flex items-center gap-2 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-sm text-red-700 dark:border-red-800/70 dark:bg-red-950/50 dark:text-red-300">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
-
-          <div>
-            <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-              Título *
-            </label>
-            <input
-              type="text"
-              value={form.title}
-              onChange={(e) => setForm((p) => ({ ...p, title: e.target.value }))}
-              placeholder="Ex.: Trocar lâmpada da sala, Pagar energia..."
-              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              autoFocus
-            />
+        {isEditing && (
+          <div className="flex border-b border-slate-200 px-6 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setActiveTab('details')}
+              className={`border-b-2 px-3 py-2.5 text-xs font-semibold transition ${
+                activeTab === 'details'
+                  ? 'border-indigo-500 text-indigo-600 dark:text-indigo-400'
+                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              Detalhes
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('comments')}
+              className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-xs font-semibold transition ${
+                activeTab === 'comments'
+                  ? 'border-indigo-500 text-indigo-600 dark:text-indigo-400'
+                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              <MessageSquare className="h-3.5 w-3.5" />
+              Acompanhamentos
+              <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                {comments.length}
+              </span>
+            </button>
           </div>
+        )}
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                Categoria *
-              </label>
-              <select
-                value={form.category}
-                onChange={(e) => handleCategoryChange(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              >
-                {categories.map((cat) => (
-                  <option key={cat.id} value={cat.name}>
-                    {cat.name}
-                  </option>
-                ))}
-              </select>
+        {activeTab === 'comments' && isEditing ? (
+          <div className="flex max-h-[75vh] flex-col">
+            <div className="flex-1 space-y-3 overflow-y-auto px-6 py-5">
+              {error && (
+                <div className="flex items-center gap-2 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-sm text-red-700 dark:border-red-800/70 dark:bg-red-950/50 dark:text-red-300">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              {loadingComments ? (
+                <p className="py-6 text-center text-xs text-slate-500">
+                  Carregando acompanhamentos...
+                </p>
+              ) : comments.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center dark:border-slate-700">
+                  <MessageSquare className="mx-auto h-7 w-7 text-slate-400" />
+                  <p className="mt-2 text-sm font-medium text-slate-600 dark:text-slate-300">
+                    Nenhum acompanhamento ainda
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    Registre atualizações, protocolos ou observações deste chamado.
+                  </p>
+                </div>
+              ) : (
+                comments.map((cm) => (
+                  <div
+                    key={cm.id}
+                    className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950/60"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        {formatDateTime(cm.created_at)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteComment(cm.id)}
+                        className="rounded-md p-1 text-slate-400 transition hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+                        title="Excluir acompanhamento"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <p className="mt-1.5 whitespace-pre-wrap text-sm text-slate-800 dark:text-slate-200">
+                      {cm.content}
+                    </p>
+                  </div>
+                ))
+              )}
             </div>
 
-            <div>
-              <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                Tipo
-              </label>
-              <select
-                value={form.type}
-                onChange={(e) => setForm((p) => ({ ...p, type: e.target.value }))}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              >
-                <option value="ticket">Chamado (Ticket)</option>
-                <option value="event">Data Importante</option>
-                <option value="payment">Pagamento</option>
-              </select>
-            </div>
+            <form
+              onSubmit={handleAddComment}
+              className="border-t border-slate-200 bg-slate-50/70 px-6 py-4 dark:border-slate-800 dark:bg-slate-950/40"
+            >
+              <div className="flex items-end gap-2">
+                <textarea
+                  rows={2}
+                  value={newComment}
+                  onChange={(e) => setNewComment(e.target.value)}
+                  placeholder="Adicionar atualização estilo GLPI..."
+                  className="flex-1 resize-none rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                />
+                <button
+                  type="submit"
+                  disabled={sendingComment || !newComment.trim()}
+                  className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-4 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  Enviar
+                </button>
+              </div>
+            </form>
           </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div>
-              <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                Prioridade
-              </label>
-              <select
-                value={form.priority}
-                onChange={(e) => setForm((p) => ({ ...p, priority: Number(e.target.value) }))}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              >
-                {PRIORITY_LIST.map((p) => (
-                  <option key={p.value} value={p.value}>
-                    {p.value} - {p.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="max-h-[80vh] space-y-4 overflow-y-auto px-6 py-5">
+            {error && (
+              <div className="flex items-center gap-2 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-sm text-red-700 dark:border-red-800/70 dark:bg-red-950/50 dark:text-red-300">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
 
             <div>
               <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                Status
-              </label>
-              <select
-                value={form.status}
-                onChange={(e) => {
-                  const nextStatus = e.target.value;
-                  setForm((p) => ({
-                    ...p,
-                    status: nextStatus,
-                    is_paid: showPaymentFields ? nextStatus === 'done' : p.is_paid,
-                  }));
-                }}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              >
-                {STATUS_LIST.map((s) => (
-                  <option key={s.value} value={s.value}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                Prazo / Data
+                Título *
               </label>
               <input
-                type="date"
-                value={form.due_date}
-                onChange={(e) => setForm((p) => ({ ...p, due_date: e.target.value }))}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                type="text"
+                value={form.title}
+                onChange={(e) => setForm((p) => ({ ...p, title: e.target.value }))}
+                placeholder="Ex.: Trocar lâmpada da sala, Pagar energia..."
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                autoFocus
               />
             </div>
-          </div>
 
-          {showPaymentFields && (
-            <div className="rounded-xl border border-amber-300/60 bg-amber-50/70 p-4 dark:border-amber-700/40 dark:bg-amber-950/25">
-              <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
-                Detalhes de Pagamento (opcional)
-              </p>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs text-slate-600 dark:text-slate-300">
-                    Valor (R$)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={form.amount}
-                    onChange={(e) => setForm((p) => ({ ...p, amount: e.target.value }))}
-                    placeholder="0,00"
-                    className="w-full rounded-xl border border-amber-300/80 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 dark:border-amber-700/60 dark:bg-slate-950 dark:text-slate-100"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs text-slate-600 dark:text-slate-300">
-                    Situação
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handlePaymentToggle(false)}
-                      className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
-                        !form.is_paid
-                          ? 'border-amber-500 bg-amber-500 text-slate-950'
-                          : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
-                      }`}
-                    >
-                      <Clock className="h-3.5 w-3.5" />
-                      Pendente
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handlePaymentToggle(true)}
-                      className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
-                        form.is_paid
-                          ? 'border-emerald-500 bg-emerald-500 text-slate-950'
-                          : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
-                      }`}
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Pago
-                    </button>
-                  </div>
-                </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Categoria *
+                </label>
+                <select
+                  value={form.category}
+                  onChange={(e) => handleCategoryChange(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                >
+                  {categories.map((cat) => (
+                    <option key={cat.id} value={cat.name}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Tipo
+                </label>
+                <select
+                  value={form.type}
+                  onChange={(e) => setForm((p) => ({ ...p, type: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                >
+                  <option value="ticket">Chamado (Ticket)</option>
+                  <option value="event">Data Importante</option>
+                  <option value="payment">Pagamento</option>
+                </select>
               </div>
             </div>
-          )}
 
-          <div>
-            <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-              Descrição / Observações
-            </label>
-            <textarea
-              rows={3}
-              value={form.description}
-              onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
-              placeholder="Detalhes adicionais, links, endereço ou passos..."
-              className="w-full resize-none rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-            />
-          </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Prioridade
+                </label>
+                <select
+                  value={form.priority}
+                  onChange={(e) => setForm((p) => ({ ...p, priority: Number(e.target.value) }))}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                >
+                  {PRIORITY_LIST.map((p) => (
+                    <option key={p.value} value={p.value}>
+                      {p.value} - {p.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
-            <div>
-              {isEditing &&
-                (!confirmDelete ? (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDelete(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                    Excluir
-                  </button>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={deleting}
-                      onClick={handleDelete}
-                      className="rounded-xl bg-red-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-red-500 disabled:opacity-60"
-                    >
-                      {deleting ? 'Excluindo...' : 'Confirmar exclusão'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDelete(false)}
-                      className="rounded-xl px-2.5 py-2 text-xs text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
-                    >
-                      Cancelar
-                    </button>
+              <div>
+                <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Status
+                </label>
+                <select
+                  value={form.status}
+                  onChange={(e) => {
+                    const nextStatus = e.target.value;
+                    setForm((p) => ({
+                      ...p,
+                      status: nextStatus,
+                      is_paid: showPaymentFields ? nextStatus === 'done' : p.is_paid,
+                    }));
+                  }}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                >
+                  {STATUS_LIST.map((s) => (
+                    <option key={s.value} value={s.value}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Prazo / Data
+                </label>
+                <input
+                  type="date"
+                  value={form.due_date}
+                  onChange={(e) => setForm((p) => ({ ...p, due_date: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                />
+              </div>
+            </div>
+
+            {showPaymentFields && (
+              <div className="space-y-3.5 rounded-xl border border-amber-300/60 bg-amber-50/70 p-4 dark:border-amber-700/40 dark:bg-amber-950/25">
+                <p className="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+                  Detalhes de Pagamento (opcional)
+                </p>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-600 dark:text-slate-300">
+                      Valor (R$)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={form.amount}
+                      onChange={(e) => setForm((p) => ({ ...p, amount: e.target.value }))}
+                      placeholder="0,00"
+                      className="w-full rounded-xl border border-amber-300/80 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 dark:border-amber-700/60 dark:bg-slate-950 dark:text-slate-100"
+                    />
                   </div>
-                ))}
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-600 dark:text-slate-300">
+                      Situação
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handlePaymentToggle(false)}
+                        className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                          !form.is_paid
+                            ? 'border-amber-500 bg-amber-500 text-slate-950'
+                            : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
+                        }`}
+                      >
+                        <Clock className="h-3.5 w-3.5" />
+                        Pendente
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handlePaymentToggle(true)}
+                        className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                          form.is_paid
+                            ? 'border-emerald-500 bg-emerald-500 text-slate-950'
+                            : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
+                        }`}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Pago
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-amber-300/40 pt-3 dark:border-amber-700/30">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200">
+                    <input
+                      type="checkbox"
+                      checked={form.is_recurring}
+                      onChange={(e) =>
+                        setForm((p) => ({
+                          ...p,
+                          is_recurring: e.target.checked,
+                          recurrence_day:
+                            e.target.checked && !p.recurrence_day && p.due_date
+                              ? String(Number(p.due_date.slice(8, 10)))
+                              : p.recurrence_day,
+                        }))
+                      }
+                      className="h-4 w-4 rounded border-amber-400 text-amber-500 focus:ring-amber-500"
+                    />
+                    <Repeat className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                    Pagamento recorrente mensal
+                  </label>
+
+                  {form.is_recurring && (
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-slate-600 dark:text-slate-300">
+                        Todo dia:
+                      </span>
+                      <input
+                        type="number"
+                        min="1"
+                        max="31"
+                        value={form.recurrence_day}
+                        onChange={(e) =>
+                          setForm((p) => ({ ...p, recurrence_day: e.target.value }))
+                        }
+                        placeholder="10"
+                        className="w-16 rounded-lg border border-amber-300/80 bg-white px-2.5 py-1 text-center text-xs text-slate-900 outline-none focus:border-amber-500 dark:border-amber-700/60 dark:bg-slate-950 dark:text-slate-100"
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                Descrição / Observações
+              </label>
+              <textarea
+                rows={3}
+                value={form.description}
+                onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
+                placeholder="Detalhes adicionais, links, endereço ou passos..."
+                className="w-full resize-none rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
             </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="rounded-xl bg-indigo-600 px-5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:opacity-60"
-              >
-                {saving ? 'Salvando...' : isEditing ? 'Salvar Alterações' : 'Criar Registro'}
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+              <div>
+                {isEditing &&
+                  (!confirmDelete ? (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                      Excluir
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={deleting}
+                        onClick={handleDelete}
+                        className="rounded-xl bg-red-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-red-500 disabled:opacity-60"
+                      >
+                        {deleting ? 'Excluindo...' : 'Confirmar exclusão'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDelete(false)}
+                        className="rounded-xl px-2.5 py-2 text-xs text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  ))}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="rounded-xl bg-indigo-600 px-5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:opacity-60"
+                >
+                  {saving ? 'Salvando...' : isEditing ? 'Salvar Alterações' : 'Criar Registro'}
+                </button>
+              </div>
             </div>
-          </div>
-        </form>
+          </form>
+        )}
       </div>
     </div>
   );

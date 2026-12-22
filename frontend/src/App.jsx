@@ -3,6 +3,7 @@ import { api } from './lib/api';
 import Layout from './components/Layout';
 import TaskModal from './components/TaskModal';
 import CategoryModal from './components/CategoryModal';
+import BackupModal from './components/BackupModal';
 import DashboardPage from './pages/DashboardPage';
 import RoutinesPage from './pages/RoutinesPage';
 import TicketsPage from './pages/TicketsPage';
@@ -27,6 +28,7 @@ export default function App() {
     defaults: null,
   });
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
+  const [backupModalOpen, setBackupModalOpen] = useState(false);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -130,6 +132,7 @@ export default function App() {
       onNavigate={setActivePage}
       onNewRecord={() => openNewRecord()}
       onOpenCategories={() => setCategoryModalOpen(true)}
+      onOpenBackup={() => setBackupModalOpen(true)}
       darkMode={darkMode}
       onToggleDarkMode={() => setDarkMode((d) => !d)}
     >
@@ -149,6 +152,12 @@ export default function App() {
         onClose={() => setCategoryModalOpen(false)}
         categories={categories}
         onChanged={handleCategoriesChanged}
+      />
+
+      <BackupModal
+        isOpen={backupModalOpen}
+        onClose={() => setBackupModalOpen(false)}
+        onRestored={handleCategoriesChanged}
       />
     </Layout>
   );

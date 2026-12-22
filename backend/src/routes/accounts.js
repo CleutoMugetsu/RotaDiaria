@@ -1,0 +1,134 @@
+const express = require('express');
+const { db } = require('../db');
+
+const router = express.Router();
+
+const VALID_TYPES = new Set(['checking', 'savings', 'cash']);
+
+function getAccountsWithBalance(userId) {
+  const rows = db
+    .prepare(`
+      SELECT
+        a.*,
+        COALESCE(SUM(CASE WHEN t.status = 'paid' AND t.type = 'income' THEN t.amount ELSE 0 END), 0) AS paid_income,
+        COALESCE(SUM(CASE WHEN t.status = 'paid' AND t.type = 'expense' THEN t.amount ELSE 0 END), 0) AS paid_expense
+      FROM accounts a
+      LEFT JOIN transactions t
+        ON t.account_id = a.id AND t.user_id = a.user_id
+      WHERE a.user_id = ?
+      GROUP BY a.id
+      ORDER BY a.id ASC
+    `)
+    .all(userId);
+
+  return rows.map((row) => ({
+    ...row,
+    paid_income: Number(row.paid_income) || 0,
+    paid_expense: Number(row.paid_expense) || 0,
+    current_balance:
+      (Number(row.initial_balance) || 0) +
+      (Number(row.paid_income) || 0) -
+      (Number(row.paid_expense) || 0),
+  }));
+}
+
+router.get('/', (req, res) => {
+  return res.json(getAccountsWithBalance(req.userId));
+});
+
+router.post('/', (req, res) => {
+  const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+  const type = req.body?.type ? String(req.body.type) : 'checking';
+  const initialBalance =
+    req.body?.initial_balance !== undefined && req.body?.initial_balance !== ''
+      ? Number(req.body.initial_balance)
+      : 0;
+  const color = typeof req.body?.color === 'string' && req.body.color.trim()
+    ? req.body.color.trim()
+    : '#3b82f6';
+
+  if (!name) {
+    return res.status(400).json({ error: 'O nome da conta é obrigatório.' });
+  }
+  if (!VALID_TYPES.has(type)) {
+    return res.status(400).json({ error: 'Tipo inválido. Use checking, savings ou cash.' });
+  }
+  if (!Number.isFinite(initialBalance)) {
+    return res.status(400).json({ error: 'Saldo inicial inválido.' });
+  }
+
+  const result = db
+    .prepare(
+      'INSERT INTO accounts (user_id, name, type, initial_balance, color) VALUES (?, ?, ?, ?, ?)'
+    )
+    .run(req.userId, name, type, initialBalance, color);
+
+  const created = getAccountsWithBalance(req.userId).find(
+    (a) => a.id === Number(result.lastInsertRowid)
+  );
+  return res.status(201).json(created);
+});
+
+router.put('/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ error: 'ID inválido.' });
+  }
+
+  const existing = db
+    .prepare('SELECT * FROM accounts WHERE id = ? AND user_id = ?')
+    .get(id, req.userId);
+  if (!existing) {
+    return res.status(404).json({ error: 'Conta não encontrada.' });
+  }
+
+  const name = req.body?.name !== undefined ? String(req.body.name).trim() : existing.name;
+  if (!name) {
+    return res.status(400).json({ error: 'O nome da conta não pode ficar vazio.' });
+  }
+
+  const type = req.body?.type !== undefined ? String(req.body.type) : existing.type;
+  if (!VALID_TYPES.has(type)) {
+    return res.status(400).json({ error: 'Tipo inválido. Use checking, savings ou cash.' });
+  }
+
+  const initialBalance =
+    req.body?.initial_balance !== undefined && req.body?.initial_balance !== ''
+      ? Number(req.body.initial_balance)
+      : existing.initial_balance;
+  if (!Number.isFinite(initialBalance)) {
+    return res.status(400).json({ error: 'Saldo inicial inválido.' });
+  }
+
+  const color = req.body?.color !== undefined && String(req.body.color).trim()
+    ? String(req.body.color).trim()
+    : existing.color;
+
+  db.prepare(`
+    UPDATE accounts
+    SET name = ?, type = ?, initial_balance = ?, color = ?
+    WHERE id = ? AND user_id = ?
+  `).run(name, type, initialBalance, color, id, req.userId);
+
+  const updated = getAccountsWithBalance(req.userId).find((a) => a.id === id);
+  return res.json(updated);
+});
+
+router.delete('/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ error: 'ID inválido.' });
+  }
+
+  const result = db
+    .prepare('DELETE FROM accounts WHERE id = ? AND user_id = ?')
+    .run(id, req.userId);
+
+  if (result.changes === 0) {
+    return res.status(404).json({ error: 'Conta não encontrada.' });
+  }
+
+  return res.json({ message: 'Conta excluída com sucesso.', id });
+});
+
+module.exports = router;

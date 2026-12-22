@@ -14,18 +14,39 @@ db.pragma(`journal_mode = ${journalMode}`);
 db.pragma('busy_timeout = 5000');
 db.pragma('foreign_keys = ON');
 
+// 1. Users table
+db.exec(`
+  CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`);
+
+// 2. Migrate legacy categories table (v1 had no user_id)
+const existingCatCols = db.prepare('PRAGMA table_info(categories)').all().map((c) => c.name);
+if (existingCatCols.length > 0 && !existingCatCols.includes('user_id')) {
+  db.exec('DROP TABLE categories');
+}
+
+// 3. Create all tables
 db.exec(`
   CREATE TABLE IF NOT EXISTS categories (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL UNIQUE,
-    color TEXT NOT NULL,
-    icon TEXT NOT NULL,
-    is_default INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL DEFAULT '#64748b',
+    icon TEXT NOT NULL DEFAULT 'Tag',
+    type TEXT NOT NULL DEFAULT 'both' CHECK(type IN ('task', 'finance', 'both')),
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(user_id, name)
   );
 
   CREATE TABLE IF NOT EXISTS tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
     title TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
     category TEXT NOT NULL,
@@ -35,12 +56,16 @@ db.exec(`
     due_date TEXT,
     amount REAL,
     is_paid INTEGER NOT NULL DEFAULT 0,
+    is_recurring INTEGER NOT NULL DEFAULT 0,
+    recurrence_day INTEGER,
+    recurrence_generated INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
   CREATE TABLE IF NOT EXISTS daily_routines (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
     title TEXT NOT NULL,
     category TEXT NOT NULL,
     time_of_day TEXT NOT NULL DEFAULT 'qualquer' CHECK(time_of_day IN ('manhã', 'tarde', 'noite', 'qualquer')),
@@ -50,38 +75,117 @@ db.exec(`
 
   CREATE TABLE IF NOT EXISTS routine_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
     routine_id INTEGER NOT NULL REFERENCES daily_routines(id) ON DELETE CASCADE,
     date TEXT NOT NULL,
     completed INTEGER NOT NULL DEFAULT 0,
     UNIQUE(routine_id, date)
   );
 
+  CREATE TABLE IF NOT EXISTS task_comments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL DEFAULT 'checking' CHECK(type IN ('checking', 'savings', 'cash')),
+    initial_balance REAL NOT NULL DEFAULT 0,
+    color TEXT NOT NULL DEFAULT '#3b82f6',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS credit_cards (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    limit_amount REAL NOT NULL DEFAULT 0,
+    closing_day INTEGER NOT NULL CHECK(closing_day BETWEEN 1 AND 31),
+    due_day INTEGER NOT NULL CHECK(due_day BETWEEN 1 AND 31),
+    color TEXT NOT NULL DEFAULT '#a855f7',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS transactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    description TEXT NOT NULL,
+    amount REAL NOT NULL CHECK(amount >= 0),
+    type TEXT NOT NULL CHECK(type IN ('income', 'expense')),
+    category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+    date TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('paid', 'pending')),
+    account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+    credit_card_id INTEGER REFERENCES credit_cards(id) ON DELETE SET NULL,
+    task_id INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`);
+
+// 4. Safe column migrations for existing v1 databases
+function ensureColumn(table, column, definitionSql) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  if (!cols.includes(column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${definitionSql}`);
+  }
+}
+
+ensureColumn('tasks', 'user_id', 'user_id INTEGER REFERENCES users(id) ON DELETE CASCADE');
+ensureColumn('tasks', 'is_recurring', 'is_recurring INTEGER NOT NULL DEFAULT 0');
+ensureColumn('tasks', 'recurrence_day', 'recurrence_day INTEGER');
+ensureColumn('tasks', 'recurrence_generated', 'recurrence_generated INTEGER NOT NULL DEFAULT 0');
+ensureColumn('daily_routines', 'user_id', 'user_id INTEGER REFERENCES users(id) ON DELETE CASCADE');
+ensureColumn('routine_logs', 'user_id', 'user_id INTEGER REFERENCES users(id) ON DELETE CASCADE');
+ensureColumn('task_comments', 'user_id', 'user_id INTEGER REFERENCES users(id) ON DELETE CASCADE');
+
+// 5. Indexes
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_categories_user_id ON categories(user_id);
+  CREATE INDEX IF NOT EXISTS idx_tasks_user_id ON tasks(user_id);
   CREATE INDEX IF NOT EXISTS idx_tasks_category ON tasks(category);
   CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
   CREATE INDEX IF NOT EXISTS idx_tasks_due_date ON tasks(due_date);
+  CREATE INDEX IF NOT EXISTS idx_daily_routines_user_id ON daily_routines(user_id);
+  CREATE INDEX IF NOT EXISTS idx_routine_logs_user_id ON routine_logs(user_id);
   CREATE INDEX IF NOT EXISTS idx_routine_logs_date ON routine_logs(date);
+  CREATE INDEX IF NOT EXISTS idx_task_comments_user_id ON task_comments(user_id);
+  CREATE INDEX IF NOT EXISTS idx_task_comments_task_id ON task_comments(task_id);
+  CREATE INDEX IF NOT EXISTS idx_accounts_user_id ON accounts(user_id);
+  CREATE INDEX IF NOT EXISTS idx_credit_cards_user_id ON credit_cards(user_id);
+  CREATE INDEX IF NOT EXISTS idx_transactions_user_id ON transactions(user_id);
+  CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(date);
+  CREATE INDEX IF NOT EXISTS idx_transactions_account_id ON transactions(account_id);
+  CREATE INDEX IF NOT EXISTS idx_transactions_credit_card_id ON transactions(credit_card_id);
+  CREATE INDEX IF NOT EXISTS idx_transactions_task_id ON transactions(task_id);
 `);
 
-const defaultCategories = [
-  { name: 'Casa', color: '#10b981', icon: 'Home' },
-  { name: 'Trabalho', color: '#3b82f6', icon: 'Briefcase' },
-  { name: 'Higiene Pessoal', color: '#06b6d4', icon: 'Sparkles' },
-  { name: 'Datas Importantes', color: '#a855f7', icon: 'CalendarHeart' },
-  { name: 'Pagamentos', color: '#f59e0b', icon: 'Wallet' },
+const STARTER_CATEGORIES = [
+  { name: 'Casa', color: '#10b981', icon: 'Home', type: 'both' },
+  { name: 'Trabalho', color: '#3b82f6', icon: 'Briefcase', type: 'both' },
+  { name: 'Higiene Pessoal', color: '#06b6d4', icon: 'Sparkles', type: 'task' },
+  { name: 'Datas Importantes', color: '#a855f7', icon: 'CalendarHeart', type: 'task' },
+  { name: 'Pagamentos', color: '#f59e0b', icon: 'Wallet', type: 'both' },
+  { name: 'Salário', color: '#22c55e', icon: 'TrendingUp', type: 'finance' },
+  { name: 'Alimentação', color: '#ef4444', icon: 'Utensils', type: 'finance' },
+  { name: 'Transporte', color: '#0ea5e9', icon: 'Car', type: 'finance' },
 ];
 
-const insertCategory = db.prepare(`
-  INSERT OR IGNORE INTO categories (name, color, icon, is_default)
-  VALUES (@name, @color, @icon, 1)
+const insertStarterCategory = db.prepare(`
+  INSERT OR IGNORE INTO categories (user_id, name, color, icon, type)
+  VALUES (@user_id, @name, @color, @icon, @type)
 `);
 
-const seedCategories = db.transaction((items) => {
-  for (const item of items) {
-    insertCategory.run(item);
+const seedDefaultCategoriesForUser = db.transaction((userId) => {
+  for (const cat of STARTER_CATEGORIES) {
+    insertStarterCategory.run({ user_id: userId, ...cat });
   }
 });
-
-seedCategories(defaultCategories);
 
 function getLocalDateString(date = new Date()) {
   const year = date.getFullYear();
@@ -94,4 +198,5 @@ module.exports = {
   db,
   dbPath,
   getLocalDateString,
+  seedDefaultCategoriesForUser,
 };
