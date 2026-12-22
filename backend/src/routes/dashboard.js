@@ -148,11 +148,21 @@ router.get('/', (req, res) => {
           WHERE t.user_id = ?
             AND t.status = 'paid'
             AND ta.exclude_from_balance = 0
+        ), 0)
+        +
+        COALESCE((
+          SELECT SUM(t.amount)
+          FROM transactions t
+          INNER JOIN accounts td ON td.id = t.transfer_account_id AND td.user_id = t.user_id
+          WHERE t.user_id = ?
+            AND t.status = 'paid'
+            AND t.type = 'transfer'
+            AND td.exclude_from_balance = 0
         ), 0) AS paid_net
       FROM accounts a
       WHERE a.user_id = ? AND a.exclude_from_balance = 0
     `)
-    .get(uid, uid);
+    .get(uid, uid, uid);
 
   const totalAccountsBalance = (accountTotals?.initial_sum || 0) + (accountTotals?.paid_net || 0);
 

@@ -157,7 +157,7 @@ db.exec(`
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     description TEXT NOT NULL,
     amount REAL NOT NULL CHECK(amount >= 0),
-    type TEXT NOT NULL CHECK(type IN ('income', 'expense')),
+    type TEXT NOT NULL CHECK(type IN ('income', 'expense', 'transfer')),
     category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
     date TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('paid', 'pending')),
@@ -167,6 +167,14 @@ db.exec(`
     invoice_period TEXT,
     is_invoice_payment INTEGER NOT NULL DEFAULT 0,
     invoice_id INTEGER REFERENCES card_invoices(id) ON DELETE SET NULL,
+    condition TEXT NOT NULL DEFAULT 'spot' CHECK(condition IN ('spot', 'installment', 'recurring')),
+    payment_method TEXT,
+    installment_group_id TEXT,
+    installment_number INTEGER,
+    installment_total INTEGER,
+    recurrence_group_id TEXT,
+    recurrence_frequency TEXT,
+    transfer_account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
@@ -192,6 +200,70 @@ ensureColumn('accounts', 'exclude_from_balance', 'exclude_from_balance INTEGER N
 ensureColumn('transactions', 'invoice_period', 'invoice_period TEXT');
 ensureColumn('transactions', 'is_invoice_payment', 'is_invoice_payment INTEGER NOT NULL DEFAULT 0');
 ensureColumn('transactions', 'invoice_id', 'invoice_id INTEGER REFERENCES card_invoices(id) ON DELETE SET NULL');
+
+// Rebuild legacy transactions table if CHECK constraint does not yet allow 'transfer'
+const txTableRow = db
+  .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transactions'")
+  .get();
+if (txTableRow?.sql && !txTableRow.sql.includes("'transfer'")) {
+  db.pragma('foreign_keys = OFF');
+  const rebuildTx = db.transaction(() => {
+    db.exec(`
+      CREATE TABLE transactions_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        description TEXT NOT NULL,
+        amount REAL NOT NULL CHECK(amount >= 0),
+        type TEXT NOT NULL CHECK(type IN ('income', 'expense', 'transfer')),
+        category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+        date TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('paid', 'pending')),
+        account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+        credit_card_id INTEGER REFERENCES credit_cards(id) ON DELETE SET NULL,
+        task_id INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
+        invoice_period TEXT,
+        is_invoice_payment INTEGER NOT NULL DEFAULT 0,
+        invoice_id INTEGER REFERENCES card_invoices(id) ON DELETE SET NULL,
+        condition TEXT NOT NULL DEFAULT 'spot' CHECK(condition IN ('spot', 'installment', 'recurring')),
+        payment_method TEXT,
+        installment_group_id TEXT,
+        installment_number INTEGER,
+        installment_total INTEGER,
+        recurrence_group_id TEXT,
+        recurrence_frequency TEXT,
+        transfer_account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
+      INSERT INTO transactions_new (
+        id, user_id, description, amount, type, category_id, date, status,
+        account_id, credit_card_id, task_id, invoice_period, is_invoice_payment,
+        invoice_id, created_at, updated_at
+      )
+      SELECT
+        id, user_id, description, amount, type, category_id, date, status,
+        account_id, credit_card_id, task_id, invoice_period, is_invoice_payment,
+        invoice_id, created_at, updated_at
+      FROM transactions;
+
+      DROP TABLE transactions;
+      ALTER TABLE transactions_new RENAME TO transactions;
+    `);
+  });
+  rebuildTx();
+  db.pragma('foreign_keys = ON');
+  console.log('[DB] Tabela transactions migrada com suporte a transferências e parcelamentos.');
+}
+
+ensureColumn('transactions', 'condition', "condition TEXT NOT NULL DEFAULT 'spot'");
+ensureColumn('transactions', 'payment_method', 'payment_method TEXT');
+ensureColumn('transactions', 'installment_group_id', 'installment_group_id TEXT');
+ensureColumn('transactions', 'installment_number', 'installment_number INTEGER');
+ensureColumn('transactions', 'installment_total', 'installment_total INTEGER');
+ensureColumn('transactions', 'recurrence_group_id', 'recurrence_group_id TEXT');
+ensureColumn('transactions', 'recurrence_frequency', 'recurrence_frequency TEXT');
+ensureColumn('transactions', 'transfer_account_id', 'transfer_account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL');
 
 // Backfill invoice_period for existing credit card transactions
 const legacyCardTxs = db
@@ -235,6 +307,9 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_transactions_credit_card_id ON transactions(credit_card_id);
   CREATE INDEX IF NOT EXISTS idx_transactions_invoice_period ON transactions(invoice_period);
   CREATE INDEX IF NOT EXISTS idx_transactions_task_id ON transactions(task_id);
+  CREATE INDEX IF NOT EXISTS idx_transactions_transfer_account_id ON transactions(transfer_account_id);
+  CREATE INDEX IF NOT EXISTS idx_transactions_installment_group_id ON transactions(installment_group_id);
+  CREATE INDEX IF NOT EXISTS idx_transactions_recurrence_group_id ON transactions(recurrence_group_id);
 `);
 
 const STARTER_CATEGORIES = [

@@ -10,13 +10,37 @@ function getAccountsWithBalance(userId) {
     .prepare(`
       SELECT
         a.*,
-        COALESCE(SUM(CASE WHEN t.status = 'paid' AND t.type = 'income' THEN t.amount ELSE 0 END), 0) AS paid_income,
-        COALESCE(SUM(CASE WHEN t.status = 'paid' AND t.type = 'expense' THEN t.amount ELSE 0 END), 0) AS paid_expense
+        (
+          COALESCE((
+            SELECT SUM(t.amount)
+            FROM transactions t
+            WHERE t.user_id = a.user_id
+              AND t.status = 'paid'
+              AND t.type = 'income'
+              AND t.account_id = a.id
+          ), 0)
+          +
+          COALESCE((
+            SELECT SUM(t.amount)
+            FROM transactions t
+            WHERE t.user_id = a.user_id
+              AND t.status = 'paid'
+              AND t.type = 'transfer'
+              AND t.transfer_account_id = a.id
+          ), 0)
+        ) AS paid_income,
+        (
+          COALESCE((
+            SELECT SUM(t.amount)
+            FROM transactions t
+            WHERE t.user_id = a.user_id
+              AND t.status = 'paid'
+              AND t.type IN ('expense', 'transfer')
+              AND t.account_id = a.id
+          ), 0)
+        ) AS paid_expense
       FROM accounts a
-      LEFT JOIN transactions t
-        ON t.account_id = a.id AND t.user_id = a.user_id
       WHERE a.user_id = ?
-      GROUP BY a.id
       ORDER BY a.id ASC
     `)
     .all(userId);

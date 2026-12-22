@@ -6,7 +6,7 @@ const router = express.Router();
 router.get('/export', (req, res) => {
   const uid = req.userId;
   const payload = {
-    version: 3,
+    version: 4,
     exported_at: new Date().toISOString(),
     data: {
       categories: db.prepare('SELECT * FROM categories WHERE user_id = ? ORDER BY id ASC').all(uid),
@@ -225,26 +225,39 @@ router.post('/import', (req, res) => {
     const insertTransaction = db.prepare(`
       INSERT INTO transactions (
         user_id, description, amount, type, category_id, date, status,
-        account_id, credit_card_id, task_id, invoice_period, is_invoice_payment, invoice_id,
+        account_id, transfer_account_id, credit_card_id, task_id,
+        invoice_period, is_invoice_payment, invoice_id,
+        condition, payment_method, installment_group_id, installment_number, installment_total,
+        recurrence_group_id, recurrence_frequency,
         created_at, updated_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), COALESCE(?, datetime('now')))
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), COALESCE(?, datetime('now')))
     `);
     for (const tr of transactions) {
+      const txType = ['income', 'expense', 'transfer'].includes(tr.type) ? tr.type : 'expense';
+      const txCond = ['spot', 'installment', 'recurring'].includes(tr.condition) ? tr.condition : 'spot';
       insertTransaction.run(
         uid,
         tr.description,
         Number(tr.amount) || 0,
-        tr.type === 'income' ? 'income' : 'expense',
+        txType,
         tr.category_id ? (categoryIdMap.get(tr.category_id) || null) : null,
         tr.date,
         tr.status === 'paid' ? 'paid' : 'pending',
         tr.account_id ? (accountIdMap.get(tr.account_id) || null) : null,
+        tr.transfer_account_id ? (accountIdMap.get(tr.transfer_account_id) || null) : null,
         tr.credit_card_id ? (cardIdMap.get(tr.credit_card_id) || null) : null,
         tr.task_id ? (taskIdMap.get(tr.task_id) || null) : null,
         tr.invoice_period || null,
         tr.is_invoice_payment ? 1 : 0,
         tr.invoice_id ? (invoiceIdMap.get(tr.invoice_id) || null) : null,
+        txCond,
+        tr.payment_method || null,
+        tr.installment_group_id || null,
+        tr.installment_number ?? null,
+        tr.installment_total ?? null,
+        tr.recurrence_group_id || null,
+        tr.recurrence_frequency || null,
         tr.created_at || null,
         tr.updated_at || null
       );
