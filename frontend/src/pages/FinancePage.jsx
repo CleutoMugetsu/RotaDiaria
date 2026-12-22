@@ -7,34 +7,30 @@ import {
   CreditCard,
   TrendingUp,
   TrendingDown,
+  ArrowLeftRight,
   Wallet,
   Scale,
-  CheckCircle2,
-  Clock,
   Pencil,
   Trash2,
   X,
-  Search,
   AlertCircle,
-  Ticket,
   Receipt,
   EyeOff,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { usePrivacy } from '../context/PrivacyContext';
 import CardInvoiceModal from '../components/CardInvoiceModal';
+import CashFlowTable from '../components/CashFlowTable';
+import TransactionModal from '../components/TransactionModal';
 import {
   ACCOUNT_TYPES,
   ACCOUNT_TYPE_LABELS,
   CATEGORY_COLOR_SWATCHES,
   buildInvoiceDueDate,
-  formatDate,
   formatMonthLabel,
   formatRelativeFinancialDate,
-  getCategoryIcon,
   getCurrentMonthString,
   getLocalDateString,
-  isOverdue,
   shiftMonth,
 } from '../lib/constants';
 
@@ -54,14 +50,17 @@ export default function FinancePage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  // Filters
-  const [search, setSearch] = useState('');
-  const [filterType, setFilterType] = useState('');
-  const [filterStatus, setFilterStatus] = useState('');
-  const [filterSource, setFilterSource] = useState(''); // 'acc:id' | 'card:id'
+  // Filters passed to CashFlowTable and backend query
+  const [filters, setFilters] = useState({
+    search: '',
+    type: '',
+    status: '',
+    condition: '',
+    source: '', // 'acc:id' | 'card:id'
+  });
 
   // Modals
-  const [txModal, setTxModal] = useState({ open: false, item: null });
+  const [txModal, setTxModal] = useState({ open: false, item: null, defaultType: 'expense' });
   const [accountModal, setAccountModal] = useState({ open: false, item: null });
   const [cardModal, setCardModal] = useState({ open: false, item: null });
   const [invoiceModalCard, setInvoiceModalCard] = useState(null);
@@ -75,11 +74,12 @@ export default function FinancePage({
     try {
       setError('');
       const params = { month };
-      if (search.trim()) params.search = search.trim();
-      if (filterType) params.type = filterType;
-      if (filterStatus) params.status = filterStatus;
-      if (filterSource.startsWith('acc:')) params.account_id = filterSource.slice(4);
-      if (filterSource.startsWith('card:')) params.credit_card_id = filterSource.slice(5);
+      if (filters.search.trim()) params.search = filters.search.trim();
+      if (filters.type) params.type = filters.type;
+      if (filters.status) params.status = filters.status;
+      if (filters.condition) params.condition = filters.condition;
+      if (filters.source.startsWith('acc:')) params.account_id = filters.source.slice(4);
+      if (filters.source.startsWith('card:')) params.credit_card_id = filters.source.slice(5);
 
       const [sumRes, cardsRes, txRes] = await Promise.all([
         api.getTransactionsSummary(month),
@@ -94,72 +94,76 @@ export default function FinancePage({
     } finally {
       setLoading(false);
     }
-  }, [month, search, filterType, filterStatus, filterSource]);
+  }, [month, filters]);
 
   useEffect(() => {
     const t = setTimeout(load, 100);
     return () => clearTimeout(t);
   }, [load, refreshKey]);
 
-  const groupedTransactions = useMemo(() => {
-    const map = new Map();
-    transactions.forEach((tx) => {
-      const key = String(tx.date).slice(0, 10);
-      if (!map.has(key)) map.set(key, []);
-      map.get(key).push(tx);
-    });
-    return Array.from(map.entries());
-  }, [transactions]);
-
-  async function handleToggleStatus(tx) {
-    try {
-      await api.toggleTransactionStatus(tx.id);
-      await load();
-      onFinanceChanged?.();
-    } catch (err) {
-      setError(err.message || 'Erro ao atualizar lançamento.');
-    }
+  function openNewTransaction(defaultType) {
+    setTxModal({ open: true, item: null, defaultType });
   }
 
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Financeiro</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Contas, cartões de crédito e fluxo de caixa.
+            Contas, cartões de crédito, transferências e fluxo de caixa.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setMonth((m) => shiftMonth(m, -1))}
-            className="rounded-xl border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
-            aria-label="Mês anterior"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-          <span className="min-w-[148px] text-center text-sm font-semibold">
-            {formatMonthLabel(month)}
-          </span>
-          <button
-            type="button"
-            onClick={() => setMonth((m) => shiftMonth(m, 1))}
-            className="rounded-xl border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
-            aria-label="Próximo mês"
-          >
-            <ChevronRight className="h-4 w-4" />
-          </button>
+          {/* Month selector */}
+          <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900">
+            <button
+              type="button"
+              onClick={() => setMonth((m) => shiftMonth(m, -1))}
+              className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              aria-label="Mês anterior"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <span className="min-w-[138px] text-center text-sm font-semibold">
+              {formatMonthLabel(month)}
+            </span>
+            <button
+              type="button"
+              onClick={() => setMonth((m) => shiftMonth(m, 1))}
+              className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+              aria-label="Próximo mês"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
 
+          {/* Quick action buttons */}
           <button
             type="button"
-            onClick={() => setTxModal({ open: true, item: null })}
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 sm:w-auto"
+            onClick={() => openNewTransaction('income')}
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 sm:flex-none"
           >
             <Plus className="h-4 w-4" />
-            Novo Lançamento
+            Nova Receita
+          </button>
+          <button
+            type="button"
+            onClick={() => openNewTransaction('expense')}
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-red-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-red-500 sm:flex-none"
+          >
+            <Plus className="h-4 w-4" />
+            Nova Despesa
+          </button>
+          <button
+            type="button"
+            onClick={() => openNewTransaction('transfer')}
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3.5 py-2 text-xs font-semibold text-sky-700 transition hover:bg-sky-500/25 dark:text-sky-300 sm:flex-none"
+          >
+            <ArrowLeftRight className="h-4 w-4" />
+            Transferência
           </button>
         </div>
       </div>
@@ -413,7 +417,11 @@ export default function FinancePage({
                       className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-indigo-500 dark:hover:text-indigo-300"
                     >
                       <Receipt className="h-3.5 w-3.5" />
-                      {isPaid ? 'Ver Fatura' : card.current_invoice > 0 ? 'Ver / Pagar Fatura' : 'Ver Fatura'}
+                      {isPaid
+                        ? 'Ver Fatura'
+                        : card.current_invoice > 0
+                        ? 'Ver / Pagar Fatura'
+                        : 'Ver Fatura'}
                     </button>
                   </div>
                 );
@@ -423,215 +431,37 @@ export default function FinancePage({
         </section>
       </div>
 
-      {/* Cash Flow / Transactions */}
-      <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-base font-semibold">Fluxo de Caixa ({transactions.length})</h2>
-        </div>
-
-        {/* Filters */}
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar lançamento..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
-            />
-          </div>
-
-          <select
-            value={filterType}
-            onChange={(e) => setFilterType(e.target.value)}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
-          >
-            <option value="">Receitas e Despesas</option>
-            <option value="income">Apenas Receitas</option>
-            <option value="expense">Apenas Despesas</option>
-          </select>
-
-          <select
-            value={filterStatus}
-            onChange={(e) => setFilterStatus(e.target.value)}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
-          >
-            <option value="">Pagos e Pendentes</option>
-            <option value="pending">Apenas Pendentes</option>
-            <option value="paid">Apenas Pagos</option>
-          </select>
-
-          <select
-            value={filterSource}
-            onChange={(e) => setFilterSource(e.target.value)}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
-          >
-            <option value="">Todas contas / cartões</option>
-            {accounts.map((a) => (
-              <option key={`acc-${a.id}`} value={`acc:${a.id}`}>
-                Conta: {a.name}
-              </option>
-            ))}
-            {creditCards.map((c) => (
-              <option key={`card-${c.id}`} value={`card:${c.id}`}>
-                Cartão: {c.name}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* Grouped List */}
-        {loading ? (
-          <p className="py-10 text-center text-sm text-slate-500">Carregando lançamentos...</p>
-        ) : groupedTransactions.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-300 py-10 text-center dark:border-slate-700">
-            <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
-              Nenhum lançamento em {formatMonthLabel(month)}
-            </p>
-            <button
-              type="button"
-              onClick={() => setTxModal({ open: true, item: null })}
-              className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
-            >
-              <Plus className="h-4 w-4" />
-              Adicionar lançamento
-            </button>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {groupedTransactions.map(([dateKey, items]) => (
-              <div
-                key={dateKey}
-                className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800"
-              >
-                <div className="bg-slate-50 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:bg-slate-950/70 dark:text-slate-400">
-                  {formatDate(dateKey)}
-                </div>
-                <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                  {items.map((tx) => {
-                    const isIncome = tx.type === 'income';
-                    const isPaid = tx.status === 'paid';
-                    const overdue = !isPaid && isOverdue(tx.date, 'open');
-                    const relDate = formatRelativeFinancialDate(
-                      tx.date,
-                      isPaid ? (isIncome ? 'received' : 'paid') : 'due'
-                    );
-                    const CatIcon = getCategoryIcon(tx.category_icon);
-                    return (
-                      <div
-                        key={tx.id}
-                        onClick={() => setTxModal({ open: true, item: tx })}
-                        className="flex cursor-pointer flex-col gap-2.5 px-4 py-3 transition hover:bg-slate-50 dark:hover:bg-slate-800/50 sm:flex-row sm:items-center sm:justify-between"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <span
-                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
-                            style={{
-                              backgroundColor: `${tx.category_color || '#64748b'}22`,
-                              color: tx.category_color || '#64748b',
-                            }}
-                          >
-                            <CatIcon className="h-4 w-4" />
-                          </span>
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <p
-                                className={`truncate text-sm font-semibold ${
-                                  isPaid ? '' : 'text-slate-800 dark:text-slate-100'
-                                }`}
-                              >
-                                {tx.description}
-                              </p>
-                              {tx.is_invoice_payment && (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-purple-500/15 px-2 py-0.5 text-[10px] font-semibold text-purple-600 dark:text-purple-300">
-                                  <Receipt className="h-3 w-3" />
-                                  Fatura
-                                </span>
-                              )}
-                              {tx.task_id && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onNavigateTickets?.();
-                                  }}
-                                  className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-semibold text-indigo-600 dark:text-indigo-300"
-                                  title={tx.task_title || `Chamado #${tx.task_id}`}
-                                >
-                                  <Ticket className="h-3 w-3" />#{tx.task_id}
-                                </button>
-                              )}
-                            </div>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                              <span className={overdue ? 'font-semibold text-red-600 dark:text-red-400' : ''}>
-                                {relDate}
-                              </span>
-                              {' • '}
-                              {tx.category_name || (tx.is_invoice_payment ? 'Pagamento de fatura' : 'Sem categoria')}
-                              {tx.account_name ? ` • Conta: ${tx.account_name}` : ''}
-                              {tx.credit_card_name ? ` • Cartão: ${tx.credit_card_name}` : ''}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-3 sm:justify-end">
-                          <span
-                            className={`text-sm font-bold tabular-nums ${
-                              isIncome
-                                ? 'text-emerald-600 dark:text-emerald-400'
-                                : 'text-red-600 dark:text-red-400'
-                            }`}
-                          >
-                            {maskCurrency(tx.amount, { signed: true, isIncome })}
-                          </span>
-
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleToggleStatus(tx);
-                            }}
-                            className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
-                              isPaid
-                                ? 'bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300'
-                                : 'bg-amber-500/15 text-amber-700 hover:bg-emerald-500 hover:text-slate-950 dark:text-amber-300'
-                            }`}
-                          >
-                            {isPaid ? (
-                              <>
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                Pago
-                              </>
-                            ) : (
-                              <>
-                                <Clock className="h-3.5 w-3.5" />
-                                Pendente
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+      {/* Cash Flow Table */}
+      <CashFlowTable
+        month={month}
+        transactions={transactions}
+        loading={loading}
+        accounts={accounts}
+        creditCards={creditCards}
+        filters={filters}
+        onFiltersChange={setFilters}
+        onEdit={(item) => setTxModal({ open: true, item, defaultType: item.type })}
+        onAddNew={(defaultType) => openNewTransaction(defaultType || 'expense')}
+        onChanged={async () => {
+          await load();
+          onFinanceChanged?.();
+        }}
+        onError={(msg) => setError(msg)}
+        onNavigateTickets={onNavigateTickets}
+      />
 
       {/* Modals */}
       {txModal.open && (
         <TransactionModal
           item={txModal.item}
+          defaultType={txModal.defaultType}
           defaultDate={month === getCurrentMonthString() ? getLocalDateString() : `${month}-01`}
           categories={financeCategories}
           accounts={accounts}
           creditCards={creditCards}
-          onClose={() => setTxModal({ open: false, item: null })}
+          onClose={() => setTxModal({ open: false, item: null, defaultType: 'expense' })}
           onSaved={async () => {
-            setTxModal({ open: false, item: null });
+            setTxModal({ open: false, item: null, defaultType: 'expense' });
             await load();
             onFinanceChanged?.();
           }}
@@ -675,213 +505,6 @@ export default function FinancePage({
         />
       )}
     </div>
-  );
-}
-
-function TransactionModal({
-  item,
-  defaultDate,
-  categories,
-  accounts,
-  creditCards,
-  onClose,
-  onSaved,
-}) {
-  const isEdit = Boolean(item?.id);
-  const [form, setForm] = useState({
-    description: item?.description || '',
-    amount: item?.amount !== undefined ? String(item.amount) : '',
-    type: item?.type || 'expense',
-    category_id: item?.category_id ? String(item.category_id) : '',
-    date: item?.date ? String(item.date).slice(0, 10) : defaultDate,
-    status: item?.status || 'pending',
-    source: item?.credit_card_id
-      ? `card:${item.credit_card_id}`
-      : item?.account_id
-      ? `acc:${item.account_id}`
-      : accounts[0]
-      ? `acc:${accounts[0].id}`
-      : '',
-  });
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-
-  async function handleSubmit(e) {
-    e.preventDefault();
-    setError('');
-    if (!form.description.trim() || form.amount === '' || Number(form.amount) < 0) {
-      setError('Preencha descrição e valor válido.');
-      return;
-    }
-
-    const payload = {
-      description: form.description.trim(),
-      amount: Number(form.amount),
-      type: form.type,
-      category_id: form.category_id ? Number(form.category_id) : null,
-      date: form.date,
-      status: form.status,
-      account_id: form.source.startsWith('acc:') ? Number(form.source.slice(4)) : null,
-      credit_card_id: form.source.startsWith('card:') ? Number(form.source.slice(5)) : null,
-    };
-
-    try {
-      setSaving(true);
-      if (isEdit) {
-        await api.updateTransaction(item.id, payload);
-      } else {
-        await api.createTransaction(payload);
-      }
-      onSaved();
-    } catch (err) {
-      setError(err.message || 'Erro ao salvar lançamento.');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function handleDelete() {
-    if (!window.confirm('Excluir este lançamento?')) return;
-    try {
-      await api.deleteTransaction(item.id);
-      onSaved();
-    } catch (err) {
-      setError(err.message || 'Erro ao excluir.');
-    }
-  }
-
-  return (
-    <ModalShell title={isEdit ? 'Editar Lançamento' : 'Novo Lançamento'} onClose={onClose}>
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {error && <ErrorBox message={error} />}
-
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => setForm((p) => ({ ...p, type: 'expense' }))}
-            className={`rounded-xl py-2 text-xs font-semibold transition ${
-              form.type === 'expense'
-                ? 'bg-red-500 text-white'
-                : 'border border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
-            }`}
-          >
-            Despesa
-          </button>
-          <button
-            type="button"
-            onClick={() => setForm((p) => ({ ...p, type: 'income' }))}
-            className={`rounded-xl py-2 text-xs font-semibold transition ${
-              form.type === 'income'
-                ? 'bg-emerald-500 text-slate-950'
-                : 'border border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
-            }`}
-          >
-            Receita
-          </button>
-        </div>
-
-        <input
-          type="text"
-          value={form.description}
-          onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
-          placeholder="Descrição (ex.: Supermercado, Salário...)"
-          className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
-          autoFocus
-        />
-
-        <div className="grid grid-cols-2 gap-3">
-          <input
-            type="number"
-            min="0"
-            step="0.01"
-            value={form.amount}
-            onChange={(e) => setForm((p) => ({ ...p, amount: e.target.value }))}
-            placeholder="Valor (R$)"
-            className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
-          />
-          <input
-            type="date"
-            value={form.date}
-            onChange={(e) => setForm((p) => ({ ...p, date: e.target.value }))}
-            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
-          />
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <select
-            value={form.category_id}
-            onChange={(e) => setForm((p) => ({ ...p, category_id: e.target.value }))}
-            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
-          >
-            <option value="">Sem categoria</option>
-            {categories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={form.status}
-            onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}
-            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
-          >
-            <option value="pending">Pendente</option>
-            <option value="paid">Pago / Recebido</option>
-          </select>
-        </div>
-
-        <select
-          value={form.source}
-          onChange={(e) => setForm((p) => ({ ...p, source: e.target.value }))}
-          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
-        >
-          <option value="">Sem conta/cartão vinculado</option>
-          {accounts.map((a) => (
-            <option key={`acc-${a.id}`} value={`acc:${a.id}`}>
-              Conta: {a.name}
-            </option>
-          ))}
-          {form.type === 'expense' &&
-            creditCards.map((c) => (
-              <option key={`card-${c.id}`} value={`card:${c.id}`}>
-                Cartão: {c.name}
-              </option>
-            ))}
-        </select>
-
-        <div className="flex items-center justify-between pt-2">
-          <div>
-            {isEdit && (
-              <button
-                type="button"
-                onClick={handleDelete}
-                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-2 text-xs font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
-              >
-                <Trash2 className="h-4 w-4" />
-                Excluir
-              </button>
-            )}
-          </div>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold dark:border-slate-700"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-xl bg-indigo-600 px-5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-60"
-            >
-              {saving ? 'Salvando...' : 'Salvar'}
-            </button>
-          </div>
-        </div>
-      </form>
-    </ModalShell>
   );
 }
 
@@ -936,34 +559,55 @@ function AccountModal({ item, onClose, onSaved }) {
     <ModalShell title={isEdit ? 'Editar Conta' : 'Nova Conta'} onClose={onClose}>
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && <ErrorBox message={error} />}
-        <input
-          type="text"
-          value={form.name}
-          onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
-          placeholder="Ex.: Nubank, Banco do Brasil, Carteira..."
-          className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
-          autoFocus
-        />
-        <div className="grid grid-cols-2 gap-3">
-          <select
-            value={form.type}
-            onChange={(e) => setForm((p) => ({ ...p, type: e.target.value }))}
-            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
-          >
-            {ACCOUNT_TYPES.map((t) => (
-              <option key={t.value} value={t.value}>
-                {t.label}
-              </option>
-            ))}
-          </select>
+        <div>
+          <label htmlFor="acc-name" className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+            Nome da conta
+          </label>
           <input
-            type="number"
-            step="0.01"
-            value={form.initial_balance}
-            onChange={(e) => setForm((p) => ({ ...p, initial_balance: e.target.value }))}
-            placeholder="Saldo inicial (R$)"
-            className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
+            id="acc-name"
+            name="name"
+            type="text"
+            value={form.name}
+            onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
+            placeholder="Ex.: Nubank, Banco do Brasil, Carteira..."
+            className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
+            autoFocus
           />
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="acc-type" className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+              Tipo
+            </label>
+            <select
+              id="acc-type"
+              name="type"
+              value={form.type}
+              onChange={(e) => setForm((p) => ({ ...p, type: e.target.value }))}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
+            >
+              {ACCOUNT_TYPES.map((t) => (
+                <option key={t.value} value={t.value}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="acc-balance" className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+              Saldo inicial (R$)
+            </label>
+            <input
+              id="acc-balance"
+              name="initial_balance"
+              type="number"
+              step="0.01"
+              value={form.initial_balance}
+              onChange={(e) => setForm((p) => ({ ...p, initial_balance: e.target.value }))}
+              placeholder="0,00"
+              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
+            />
+          </div>
         </div>
         <div className="flex flex-wrap gap-2">
           {CATEGORY_COLOR_SWATCHES.map((swatch) => (
@@ -972,9 +616,12 @@ function AccountModal({ item, onClose, onSaved }) {
               type="button"
               onClick={() => setForm((p) => ({ ...p, color: swatch }))}
               className={`h-7 w-7 rounded-full ${
-                form.color === swatch ? 'ring-2 ring-indigo-500 ring-offset-2 dark:ring-offset-slate-900' : ''
+                form.color === swatch
+                  ? 'ring-2 ring-indigo-500 ring-offset-2 dark:ring-offset-slate-900'
+                  : ''
               }`}
               style={{ backgroundColor: swatch }}
+              aria-label={`Selecionar cor ${swatch}`}
             />
           ))}
         </div>
@@ -1082,18 +729,29 @@ function CreditCardModal({ item, onClose, onSaved }) {
     <ModalShell title={isEdit ? 'Editar Cartão' : 'Novo Cartão de Crédito'} onClose={onClose}>
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && <ErrorBox message={error} />}
-        <input
-          type="text"
-          value={form.name}
-          onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
-          placeholder="Ex.: Cartão Nubank, Itaú..."
-          className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
-          autoFocus
-        />
+        <div>
+          <label htmlFor="card-name" className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+            Nome do cartão
+          </label>
+          <input
+            id="card-name"
+            name="name"
+            type="text"
+            value={form.name}
+            onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
+            placeholder="Ex.: Cartão Nubank, Itaú..."
+            className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
+            autoFocus
+          />
+        </div>
         <div className="grid grid-cols-3 gap-3">
           <div>
-            <label className="mb-1 block text-[11px] text-slate-500">Limite (R$)</label>
+            <label htmlFor="card-limit" className="mb-1 block text-[11px] text-slate-500">
+              Limite (R$)
+            </label>
             <input
+              id="card-limit"
+              name="limit_amount"
               type="number"
               min="0"
               step="0.01"
@@ -1104,8 +762,12 @@ function CreditCardModal({ item, onClose, onSaved }) {
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11px] text-slate-500">Fechamento</label>
+            <label htmlFor="card-closing" className="mb-1 block text-[11px] text-slate-500">
+              Fechamento
+            </label>
             <input
+              id="card-closing"
+              name="closing_day"
               type="number"
               min="1"
               max="31"
@@ -1115,8 +777,12 @@ function CreditCardModal({ item, onClose, onSaved }) {
             />
           </div>
           <div>
-            <label className="mb-1 block text-[11px] text-slate-500">Vencimento</label>
+            <label htmlFor="card-due" className="mb-1 block text-[11px] text-slate-500">
+              Vencimento
+            </label>
             <input
+              id="card-due"
+              name="due_day"
               type="number"
               min="1"
               max="31"
@@ -1133,30 +799,15 @@ function CreditCardModal({ item, onClose, onSaved }) {
               type="button"
               onClick={() => setForm((p) => ({ ...p, color: swatch }))}
               className={`h-7 w-7 rounded-full ${
-                form.color === swatch ? 'ring-2 ring-indigo-500 ring-offset-2 dark:ring-offset-slate-900' : ''
+                form.color === swatch
+                  ? 'ring-2 ring-indigo-500 ring-offset-2 dark:ring-offset-slate-900'
+                  : ''
               }`}
               style={{ backgroundColor: swatch }}
+              aria-label={`Selecionar cor ${swatch}`}
             />
           ))}
         </div>
-        <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/60">
-          <input
-            type="checkbox"
-            checked={form.exclude_from_balance}
-            onChange={(e) =>
-              setForm((p) => ({ ...p, exclude_from_balance: e.target.checked }))
-            }
-            className="mt-0.5 h-4 w-4 rounded border-slate-400 text-indigo-600 focus:ring-indigo-500"
-          />
-          <span>
-            <span className="block text-xs font-semibold text-slate-800 dark:text-slate-100">
-              Excluir do saldo geral
-            </span>
-            <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-              Ideal para reserva de emergência ou investimentos que não devem somar no saldo corrente.
-            </span>
-          </span>
-        </label>
         <div className="flex items-center justify-between pt-2">
           <div>
             {isEdit && (
@@ -1207,6 +858,7 @@ function ModalShell({ title, onClose, children }) {
             type="button"
             onClick={onClose}
             className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+            aria-label="Fechar modal"
           >
             <X className="h-4 w-4" />
           </button>

@@ -153,7 +153,19 @@ export const api = {
       method: 'PATCH',
       body: status !== undefined ? { status } : {},
     }),
-  deleteTransaction: (id) => request(`/transactions/${id}`, { method: 'DELETE' }),
+  deleteTransaction: (id, scope = 'single') =>
+    request(`/transactions/${id}${buildQuery({ scope })}`, { method: 'DELETE' }),
+  batchUpdateTransactionStatus: (ids, status) =>
+    request('/transactions/batch-status', { method: 'POST', body: { ids, status } }),
+  batchDeleteTransactions: (ids) =>
+    request('/transactions/batch-delete', { method: 'POST', body: { ids } }),
+  getTransactionsCsvUrl: (params = {}) => {
+    const token = getAuthToken();
+    return `${API_BASE}/transactions/export-csv${buildQuery({
+      ...params,
+      ...(token ? { token } : {}),
+    })}`;
+  },
 
   // Backup & Restore (token appended for direct browser downloads)
   getBackupExportUrl: () => {

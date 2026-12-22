@@ -274,3 +274,71 @@ export function formatRelativeFinancialDate(isoDate, context = 'due') {
   if (diffDays < -1 && diffDays >= -7) return `${label} há ${Math.abs(diffDays)} dias`;
   return `${label} em ${formatDate(datePart)}`;
 }
+
+export const PAYMENT_METHODS = [
+  { value: 'pix', label: 'Pix' },
+  { value: 'credit_card', label: 'Cartão de Crédito' },
+  { value: 'bank_transfer', label: 'Transf. bancária' },
+  { value: 'debit', label: 'Débito' },
+  { value: 'cash', label: 'Dinheiro' },
+  { value: 'boleto', label: 'Boleto' },
+];
+
+export const PAYMENT_METHOD_LABELS = Object.fromEntries(
+  PAYMENT_METHODS.map((m) => [m.value, m.label])
+);
+
+export const TRANSACTION_CONDITIONS = [
+  { value: 'spot', label: 'À vista' },
+  { value: 'installment', label: 'Parcelado' },
+  { value: 'recurring', label: 'Recorrente' },
+];
+
+export const CONDITION_LABELS = Object.fromEntries(
+  TRANSACTION_CONDITIONS.map((c) => [c.value, c.label])
+);
+
+export const RECURRENCE_FREQUENCIES = [
+  { value: 'monthly', label: 'Mensal' },
+  { value: 'weekly', label: 'Semanal' },
+  { value: 'daily', label: 'Diária' },
+  { value: 'custom_days', label: 'Dias da semana' },
+];
+
+export const WEEKDAY_OPTIONS = [
+  { value: 0, short: 'Dom', label: 'Domingo' },
+  { value: 1, short: 'Seg', label: 'Segunda' },
+  { value: 2, short: 'Ter', label: 'Terça' },
+  { value: 3, short: 'Qua', label: 'Quarta' },
+  { value: 4, short: 'Qui', label: 'Quinta' },
+  { value: 5, short: 'Sex', label: 'Sexta' },
+  { value: 6, short: 'Sáb', label: 'Sábado' },
+];
+
+export function formatDateGroupHeader(isoDate) {
+  if (!isoDate) return '';
+  const datePart = String(isoDate).slice(0, 10);
+  const parts = datePart.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return String(isoDate);
+  const [y, m, d] = parts;
+  const dt = new Date(y, m - 1, d);
+  const weekday = new Intl.DateTimeFormat('pt-BR', { weekday: 'short' })
+    .format(dt)
+    .replace('.', '')
+    .toUpperCase();
+  const monthShort = new Intl.DateTimeFormat('pt-BR', { month: 'short' })
+    .format(dt)
+    .replace('.', '')
+    .toUpperCase();
+  return `${weekday}, ${String(d).padStart(2, '0')} ${monthShort} ${y}`;
+}
+
+export function getInitials(text) {
+  const clean = String(text || '')
+    .trim()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ');
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return '??';
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return (words[0][0] + words[1][0]).toUpperCase();
+}
