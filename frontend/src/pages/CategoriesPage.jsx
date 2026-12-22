@@ -149,7 +149,7 @@ export default function CategoriesPage({ categories, onChanged }) {
               <span className="mb-2 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
                 Cor
               </span>
-              <div className="flex flex-wrap gap-2">
+              <div className="grid grid-cols-5 gap-2">
                 {CATEGORY_COLOR_SWATCHES.map((swatch) => (
                   <button
                     key={swatch}
@@ -171,7 +171,7 @@ export default function CategoriesPage({ categories, onChanged }) {
               <span className="mb-2 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
                 Ícone
               </span>
-              <div className="flex flex-wrap gap-2">
+              <div className="grid grid-cols-6 gap-2">
                 {AVAILABLE_ICON_NAMES.map((iconName) => {
                   const IconComp = getCategoryIcon(iconName);
                   return (

@@ -104,7 +104,7 @@ export default function TicketsPage({
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Chamados</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Controle estilo GLPI com prioridade, status e prazos.
+            Controle de tarefas e chamados com prioridade, status e prazos.
           </p>
         </div>
 
@@ -228,85 +228,143 @@ export default function TicketsPage({
               Nenhum registro encontrado com os filtros atuais.
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
-                  <tr>
-                    <th className="px-4 py-3 font-medium">ID</th>
-                    <th className="px-4 py-3 font-medium">Título</th>
-                    <th className="px-4 py-3 font-medium">Categoria</th>
-                    <th className="px-4 py-3 font-medium">Prioridade</th>
-                    <th className="px-4 py-3 font-medium">Status</th>
-                    <th className="px-4 py-3 font-medium">Prazo</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                  {tasks.map((task) => {
-                    const overdue = isOverdue(task.due_date, task.status);
-                    return (
-                      <tr
-                        key={task.id}
-                        onClick={() => onEditTask(task)}
-                        className="cursor-pointer transition hover:bg-slate-50 dark:hover:bg-slate-800/50"
-                      >
-                        <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-400">
-                          #{task.id}
-                        </td>
-                        <td className="max-w-xs px-4 py-3">
-                          <div className="flex items-center gap-2">
-                            <p className="truncate font-semibold">{task.title}</p>
-                            {task.comments_count > 0 && (
-                              <span
-                                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-300"
-                                title={`${task.comments_count} acompanhamento(s)`}
-                              >
-                                <MessageSquare className="h-2.5 w-2.5" />
-                                {task.comments_count}
-                              </span>
-                            )}
-                          </div>
-                          {task.amount !== null && task.amount !== undefined && (
-                            <p className="text-xs text-amber-600 dark:text-amber-400">
-                              {formatCurrency(task.amount)}
-                            </p>
-                          )}
-                        </td>
-                        <td className="px-4 py-3">
-                          <CategoryBadge categories={categories} categoryName={task.category} size="xs" />
-                        </td>
-                        <td className="px-4 py-3">
-                          <PriorityBadge priority={task.priority} />
-                        </td>
-                        <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
-                          <select
-                            value={task.status}
-                            onChange={(e) => handleMoveStatus(task.id, e.target.value)}
-                            className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
-                          >
-                            {STATUS_LIST.map((s) => (
-                              <option key={s.value} value={s.value}>
-                                {s.label}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-3 text-xs">
-                          <span
-                            className={
-                              overdue
-                                ? 'font-semibold text-red-600 dark:text-red-400'
-                                : 'text-slate-500 dark:text-slate-400'
-                            }
-                          >
-                            {formatDate(task.due_date)}
+            <>
+              {/* Mobile cards */}
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/80 md:hidden">
+                {tasks.map((task) => {
+                  const overdue = isOverdue(task.due_date, task.status);
+                  return (
+                    <div
+                      key={`mob-${task.id}`}
+                      onClick={() => onEditTask(task)}
+                      className="cursor-pointer space-y-2.5 p-4 transition hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="font-mono text-[11px] text-slate-400">#{task.id}</span>
+                          <p className="text-sm font-semibold">{task.title}</p>
+                        </div>
+                        <PriorityBadge priority={task.priority} compact />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <CategoryBadge categories={categories} categoryName={task.category} size="xs" />
+                        {task.comments_count > 0 && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-300">
+                            <MessageSquare className="h-2.5 w-2.5" />
+                            {task.comments_count}
                           </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span
+                          className={`inline-flex items-center gap-1 text-xs ${
+                            overdue
+                              ? 'font-semibold text-red-600 dark:text-red-400'
+                              : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          <Clock className="h-3 w-3" />
+                          {formatDate(task.due_date)}
+                        </span>
+                        <select
+                          value={task.status}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => handleMoveStatus(task.id, e.target.value)}
+                          className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
+                        >
+                          {STATUS_LIST.map((s) => (
+                            <option key={s.value} value={s.value}>
+                              {s.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop table */}
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
+                    <tr>
+                      <th className="px-4 py-3 font-medium">ID</th>
+                      <th className="px-4 py-3 font-medium">Título</th>
+                      <th className="px-4 py-3 font-medium">Categoria</th>
+                      <th className="px-4 py-3 font-medium">Prioridade</th>
+                      <th className="px-4 py-3 font-medium">Status</th>
+                      <th className="px-4 py-3 font-medium">Prazo</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                    {tasks.map((task) => {
+                      const overdue = isOverdue(task.due_date, task.status);
+                      return (
+                        <tr
+                          key={task.id}
+                          onClick={() => onEditTask(task)}
+                          className="cursor-pointer transition hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                        >
+                          <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-400">
+                            #{task.id}
+                          </td>
+                          <td className="max-w-xs px-4 py-3">
+                            <div className="flex items-center gap-2">
+                              <p className="truncate font-semibold">{task.title}</p>
+                              {task.comments_count > 0 && (
+                                <span
+                                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-300"
+                                  title={`${task.comments_count} acompanhamento(s)`}
+                                >
+                                  <MessageSquare className="h-2.5 w-2.5" />
+                                  {task.comments_count}
+                                </span>
+                              )}
+                            </div>
+                            {task.amount !== null && task.amount !== undefined && (
+                              <p className="text-xs text-amber-600 dark:text-amber-400">
+                                {formatCurrency(task.amount)}
+                              </p>
+                            )}
+                          </td>
+                          <td className="px-4 py-3">
+                            <CategoryBadge categories={categories} categoryName={task.category} size="xs" />
+                          </td>
+                          <td className="px-4 py-3">
+                            <PriorityBadge priority={task.priority} />
+                          </td>
+                          <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                            <select
+                              value={task.status}
+                              onChange={(e) => handleMoveStatus(task.id, e.target.value)}
+                              className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
+                            >
+                              {STATUS_LIST.map((s) => (
+                                <option key={s.value} value={s.value}>
+                                  {s.label}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3 text-xs">
+                            <span
+                              className={
+                                overdue
+                                  ? 'font-semibold text-red-600 dark:text-red-400'
+                                  : 'text-slate-500 dark:text-slate-400'
+                              }
+                            >
+                              {formatDate(task.due_date)}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </div>
       ) : (

@@ -239,7 +239,7 @@ export default function RoutinesPage({ categories, refreshKey }) {
               <p className="mt-1 text-3xl font-bold tracking-tight">{summary.percentage}%</p>
             </div>
             <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
-              {summary.completed} de {summary.total} tarefas
+              {summary.completed} de {summary.total} {summary.total === 1 ? 'tarefa' : 'tarefas'}
             </p>
           </div>
           <div className="mt-4 h-3 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">

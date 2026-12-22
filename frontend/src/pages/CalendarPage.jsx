@@ -185,7 +185,7 @@ export default function CalendarPage({
                 return (
                   <div
                     key={`empty-${idx}`}
-                    className="min-h-[78px] bg-slate-50/70 dark:bg-slate-950/40 sm:min-h-[104px]"
+                    className="min-h-[72px] bg-slate-50/70 dark:bg-slate-950/40 sm:min-h-[88px]"
                   />
                 );
               }
@@ -199,7 +199,7 @@ export default function CalendarPage({
                   key={cell.dateStr}
                   type="button"
                   onClick={() => setSelectedDate(cell.dateStr)}
-                  className={`flex min-h-[78px] flex-col items-stretch p-1.5 text-left transition sm:min-h-[104px] sm:p-2 ${
+                  className={`flex min-h-[72px] flex-col items-stretch p-1.5 text-left transition sm:min-h-[88px] sm:p-2 ${
                     isSelected
                       ? 'bg-indigo-50 ring-2 ring-inset ring-indigo-500 dark:bg-indigo-950/40'
                       : 'bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-800/70'

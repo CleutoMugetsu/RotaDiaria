@@ -120,7 +120,7 @@ export default function FinancePage({
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Financeiro</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Contas, cartões de crédito e fluxo de caixa estilo Organizze.
+            Contas, cartões de crédito e fluxo de caixa.
           </p>
         </div>
 
@@ -148,7 +148,7 @@ export default function FinancePage({
           <button
             type="button"
             onClick={() => setTxModal({ open: true, item: null })}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 sm:w-auto"
           >
             <Plus className="h-4 w-4" />
             Novo Lançamento
@@ -510,7 +510,7 @@ export default function FinancePage({
                             </div>
                             <p className="text-[11px] text-slate-500 dark:text-slate-400">
                               {tx.category_name || 'Sem categoria'}
-                              {tx.account_name ? ` • ${tx.account_name}` : ''}
+                              {tx.account_name ? ` • Conta: ${tx.account_name}` : ''}
                               {tx.credit_card_name ? ` • Cartão: ${tx.credit_card_name}` : ''}
                             </p>
                           </div>
@@ -524,7 +524,7 @@ export default function FinancePage({
                                 : 'text-red-600 dark:text-red-400'
                             }`}
                           >
-                            {isIncome ? '+ ' : '- '}
+                            {isIncome ? '+' : '-'}
                             {formatCurrency(tx.amount)}
                           </span>
 

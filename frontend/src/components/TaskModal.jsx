@@ -92,6 +92,8 @@ export default function TaskModal({
     }
   }, []);
 
+  const initialTaskId = initialTask?.id ?? null;
+
   useEffect(() => {
     if (!isOpen) return;
     setError('');
@@ -136,7 +138,9 @@ export default function TaskModal({
         finance_source: accounts[0] ? `acc:${accounts[0].id}` : '',
       });
     }
-  }, [isOpen, initialTask, defaults, categories, accounts, loadComments]);
+    // Only reset modal form/tab when opening or switching to a different task
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, initialTaskId]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -400,7 +404,8 @@ export default function TaskModal({
             </form>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="max-h-[80vh] space-y-4 overflow-y-auto px-6 py-5">
+          <form onSubmit={handleSubmit} className="flex max-h-[80vh] flex-col">
+            <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
             {error && (
               <div className="flex items-center gap-2 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-sm text-red-700 dark:border-red-800/70 dark:bg-red-950/50 dark:text-red-300">
                 <AlertCircle className="h-4 w-4 shrink-0" />
@@ -680,7 +685,9 @@ export default function TaskModal({
               />
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white px-6 py-4 dark:border-slate-800 dark:bg-slate-900">
               <div>
                 {isEditing &&
                   (!confirmDelete ? (
