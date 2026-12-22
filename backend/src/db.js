@@ -135,10 +135,12 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
-    type TEXT NOT NULL DEFAULT 'checking' CHECK(type IN ('checking', 'savings', 'cash')),
+    type TEXT NOT NULL DEFAULT 'checking' CHECK(type IN ('checking', 'savings', 'cash', 'digital_wallet', 'investment', 'prepaid', 'other')),
     initial_balance REAL NOT NULL DEFAULT 0,
     color TEXT NOT NULL DEFAULT '#3b82f6',
     exclude_from_balance INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'inactive')),
+    note TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
@@ -150,6 +152,10 @@ db.exec(`
     closing_day INTEGER NOT NULL CHECK(closing_day BETWEEN 1 AND 31),
     due_day INTEGER NOT NULL CHECK(due_day BETWEEN 1 AND 31),
     color TEXT NOT NULL DEFAULT '#a855f7',
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'inactive')),
+    brand TEXT DEFAULT 'Mastercard',
+    note TEXT,
+    account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
@@ -186,6 +192,7 @@ db.exec(`
     url TEXT,
     image_url TEXT,
     category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+    category_label TEXT,
     priority TEXT NOT NULL DEFAULT 'medium' CHECK(priority IN ('low', 'medium', 'high')),
     status TEXT NOT NULL DEFAULT 'planned' CHECK(status IN ('planned', 'purchased')),
     purchased_at TEXT,
@@ -240,6 +247,51 @@ ensureColumn('daily_routines', 'user_id', 'user_id INTEGER REFERENCES users(id) 
 ensureColumn('routine_logs', 'user_id', 'user_id INTEGER REFERENCES users(id) ON DELETE CASCADE');
 ensureColumn('task_comments', 'user_id', 'user_id INTEGER REFERENCES users(id) ON DELETE CASCADE');
 ensureColumn('accounts', 'exclude_from_balance', 'exclude_from_balance INTEGER NOT NULL DEFAULT 0');
+ensureColumn('accounts', 'status', "status TEXT NOT NULL DEFAULT 'active'");
+ensureColumn('accounts', 'note', 'note TEXT');
+ensureColumn('credit_cards', 'status', "status TEXT NOT NULL DEFAULT 'active'");
+ensureColumn('credit_cards', 'brand', "brand TEXT DEFAULT 'Mastercard'");
+ensureColumn('credit_cards', 'note', 'note TEXT');
+ensureColumn('credit_cards', 'account_id', 'account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL');
+ensureColumn('future_purchases', 'category_label', 'category_label TEXT');
+
+// Rebuild legacy accounts table if CHECK constraint does not yet allow extended account types
+const accTableRow = db
+  .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'accounts'")
+  .get();
+if (accTableRow?.sql && !accTableRow.sql.includes("'digital_wallet'")) {
+  db.pragma('foreign_keys = OFF');
+  const rebuildAcc = db.transaction(() => {
+    db.exec(`
+      CREATE TABLE accounts_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL DEFAULT 'checking' CHECK(type IN ('checking', 'savings', 'cash', 'digital_wallet', 'investment', 'prepaid', 'other')),
+        initial_balance REAL NOT NULL DEFAULT 0,
+        color TEXT NOT NULL DEFAULT '#3b82f6',
+        exclude_from_balance INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'inactive')),
+        note TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
+      INSERT INTO accounts_new (
+        id, user_id, name, type, initial_balance, color, exclude_from_balance, status, note, created_at
+      )
+      SELECT
+        id, user_id, name, type, initial_balance, color, exclude_from_balance,
+        COALESCE(status, 'active'), note, created_at
+      FROM accounts;
+
+      DROP TABLE accounts;
+      ALTER TABLE accounts_new RENAME TO accounts;
+    `);
+  });
+  rebuildAcc();
+  db.pragma('foreign_keys = ON');
+  console.log('[DB] Tabela accounts migrada com suporte a novos tipos de conta e status.');
+}
 ensureColumn('transactions', 'invoice_period', 'invoice_period TEXT');
 ensureColumn('transactions', 'is_invoice_payment', 'is_invoice_payment INTEGER NOT NULL DEFAULT 0');
 ensureColumn('transactions', 'invoice_id', 'invoice_id INTEGER REFERENCES card_invoices(id) ON DELETE SET NULL');

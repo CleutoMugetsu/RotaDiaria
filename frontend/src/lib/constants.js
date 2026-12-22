@@ -110,13 +110,26 @@ export const TIME_LABEL_MAP = Object.fromEntries(TIMES_OF_DAY.map((t) => [t.valu
 
 export const ACCOUNT_TYPES = [
   { value: 'checking', label: 'Conta Corrente', icon: Landmark },
-  { value: 'savings', label: 'Poupança', icon: PiggyBank },
+  { value: 'savings', label: 'Conta Poupança', icon: PiggyBank },
+  { value: 'digital_wallet', label: 'Carteira Digital', icon: Wallet },
+  { value: 'investment', label: 'Conta Investimento', icon: TrendingUp },
   { value: 'cash', label: 'Dinheiro', icon: Banknote },
+  { value: 'prepaid', label: 'Pré-Pago | VR/VA', icon: CreditCard },
+  { value: 'other', label: 'Outros', icon: Tag },
 ];
 
 export const ACCOUNT_TYPE_LABELS = Object.fromEntries(
   ACCOUNT_TYPES.map((a) => [a.value, a.label])
 );
+
+export const DEFAULT_CARD_BRANDS = [
+  'Mastercard',
+  'Visa',
+  'Elo',
+  'American Express',
+  'Hipercard',
+  'Outros',
+];
 
 export const CATEGORY_TYPES = [
   { value: 'both', label: 'Ambos (Geral)' },

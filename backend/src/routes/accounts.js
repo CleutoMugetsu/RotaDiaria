@@ -3,7 +3,16 @@ const { db } = require('../db');
 
 const router = express.Router();
 
-const VALID_TYPES = new Set(['checking', 'savings', 'cash']);
+const VALID_TYPES = new Set([
+  'checking',
+  'savings',
+  'cash',
+  'digital_wallet',
+  'investment',
+  'prepaid',
+  'other',
+]);
+const VALID_STATUSES = new Set(['active', 'inactive']);
 
 function getAccountsWithBalance(userId) {
   const rows = db
@@ -47,6 +56,8 @@ function getAccountsWithBalance(userId) {
 
   return rows.map((row) => ({
     ...row,
+    status: row.status || 'active',
+    note: row.note || null,
     exclude_from_balance: Boolean(row.exclude_from_balance),
     paid_income: Number(row.paid_income) || 0,
     paid_expense: Number(row.paid_expense) || 0,
@@ -72,12 +83,20 @@ router.post('/', (req, res) => {
     ? req.body.color.trim()
     : '#3b82f6';
   const excludeFromBalance = req.body?.exclude_from_balance ? 1 : 0;
+  const status = req.body?.status ? String(req.body.status).trim() : 'active';
+  const note =
+    typeof req.body?.note === 'string' && req.body.note.trim()
+      ? req.body.note.trim()
+      : null;
 
   if (!name) {
     return res.status(400).json({ error: 'O nome da conta é obrigatório.' });
   }
   if (!VALID_TYPES.has(type)) {
-    return res.status(400).json({ error: 'Tipo inválido. Use checking, savings ou cash.' });
+    return res.status(400).json({ error: 'Tipo de conta inválido.' });
+  }
+  if (!VALID_STATUSES.has(status)) {
+    return res.status(400).json({ error: 'Status inválido. Use active ou inactive.' });
   }
   if (!Number.isFinite(initialBalance)) {
     return res.status(400).json({ error: 'Saldo inicial inválido.' });
@@ -85,9 +104,9 @@ router.post('/', (req, res) => {
 
   const result = db
     .prepare(
-      'INSERT INTO accounts (user_id, name, type, initial_balance, color, exclude_from_balance) VALUES (?, ?, ?, ?, ?, ?)'
+      'INSERT INTO accounts (user_id, name, type, initial_balance, color, exclude_from_balance, status, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     )
-    .run(req.userId, name, type, initialBalance, color, excludeFromBalance);
+    .run(req.userId, name, type, initialBalance, color, excludeFromBalance, status, note);
 
   const created = getAccountsWithBalance(req.userId).find(
     (a) => a.id === Number(result.lastInsertRowid)
@@ -115,8 +134,19 @@ router.put('/:id', (req, res) => {
 
   const type = req.body?.type !== undefined ? String(req.body.type) : existing.type;
   if (!VALID_TYPES.has(type)) {
-    return res.status(400).json({ error: 'Tipo inválido. Use checking, savings ou cash.' });
+    return res.status(400).json({ error: 'Tipo de conta inválido.' });
   }
+
+  const status =
+    req.body?.status !== undefined ? String(req.body.status).trim() : (existing.status || 'active');
+  if (!VALID_STATUSES.has(status)) {
+    return res.status(400).json({ error: 'Status inválido. Use active ou inactive.' });
+  }
+
+  const note =
+    req.body?.note !== undefined
+      ? (req.body.note !== null && String(req.body.note).trim() ? String(req.body.note).trim() : null)
+      : (existing.note ?? null);
 
   const initialBalance =
     req.body?.initial_balance !== undefined && req.body?.initial_balance !== ''
@@ -136,9 +166,9 @@ router.put('/:id', (req, res) => {
 
   db.prepare(`
     UPDATE accounts
-    SET name = ?, type = ?, initial_balance = ?, color = ?, exclude_from_balance = ?
+    SET name = ?, type = ?, initial_balance = ?, color = ?, exclude_from_balance = ?, status = ?, note = ?
     WHERE id = ? AND user_id = ?
-  `).run(name, type, initialBalance, color, excludeFromBalance, id, req.userId);
+  `).run(name, type, initialBalance, color, excludeFromBalance, status, note, id, req.userId);
 
   const updated = getAccountsWithBalance(req.userId).find((a) => a.id === id);
   return res.json(updated);

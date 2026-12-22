@@ -20,7 +20,7 @@ const VALID_PAYMENT_METHODS = new Set([
 const BASE_SELECT = `
   SELECT
     fp.*,
-    c.name AS category_name,
+    COALESCE(NULLIF(TRIM(fp.category_label), ''), c.name) AS category_name,
     c.color AS category_color,
     c.icon AS category_icon,
     tr.date AS transaction_date,
@@ -109,14 +109,14 @@ function computeTotalsByCategory(userId, status) {
     .prepare(`
       SELECT
         fp.category_id,
-        COALESCE(c.name, 'Sem categoria') AS category_name,
-        COALESCE(c.color, '#64748b') AS category_color,
+        COALESCE(NULLIF(TRIM(fp.category_label), ''), c.name, 'Sem categoria') AS category_name,
+        COALESCE(c.color, '#6366f1') AS category_color,
         COALESCE(SUM(fp.estimated_price), 0) AS total,
         COUNT(*) AS count
       FROM future_purchases fp
       LEFT JOIN categories c ON c.id = fp.category_id AND c.user_id = fp.user_id
       WHERE ${where.join(' AND ')}
-      GROUP BY fp.category_id, COALESCE(c.name, 'Sem categoria'), COALESCE(c.color, '#64748b')
+      GROUP BY COALESCE(NULLIF(TRIM(fp.category_label), ''), c.name, 'Sem categoria')
       ORDER BY total DESC, category_name ASC
     `)
     .all(...params);
@@ -167,9 +167,9 @@ router.get('/', (req, res) => {
   if (q) {
     const pattern = `%${q}%`;
     conditions.push(
-      '(fp.title LIKE ? COLLATE NOCASE OR fp.description LIKE ? COLLATE NOCASE OR c.name LIKE ? COLLATE NOCASE)'
+      '(fp.title LIKE ? COLLATE NOCASE OR fp.description LIKE ? COLLATE NOCASE OR fp.category_label LIKE ? COLLATE NOCASE OR c.name LIKE ? COLLATE NOCASE)'
     );
-    params.push(pattern, pattern, pattern);
+    params.push(pattern, pattern, pattern, pattern);
   }
 
   let orderBy = 'fp.created_at DESC, fp.id DESC';
@@ -229,13 +229,18 @@ router.post('/', (req, res) => {
     return res.status(catCheck.notFound ? 404 : 400).json({ error: catCheck.error });
   }
 
+  const categoryLabel =
+    typeof req.body?.category_label === 'string' && req.body.category_label.trim()
+      ? req.body.category_label.trim()
+      : null;
+
   const insertRes = db
     .prepare(`
       INSERT INTO future_purchases (
         user_id, title, description, estimated_price, url, image_url,
-        category_id, priority, status
+        category_id, category_label, priority, status
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'planned')
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned')
     `)
     .run(
       req.userId,
@@ -245,6 +250,7 @@ router.post('/', (req, res) => {
       urlCheck.value,
       imgCheck.value,
       catCheck.category_id,
+      categoryLabel,
       priority
     );
 
@@ -323,6 +329,14 @@ router.put('/:id', (req, res) => {
     nextCategoryId = catCheck.category_id;
   }
 
+  let nextCategoryLabel = existing.category_label ?? null;
+  if (req.body?.category_label !== undefined) {
+    nextCategoryLabel =
+      req.body.category_label !== null && String(req.body.category_label).trim()
+        ? String(req.body.category_label).trim()
+        : null;
+  }
+
   let purchasedAt = existing.purchased_at;
   if (status === 'purchased' && existing.status !== 'purchased') {
     purchasedAt = getLocalDateString();
@@ -338,6 +352,7 @@ router.put('/:id', (req, res) => {
         url = ?,
         image_url = ?,
         category_id = ?,
+        category_label = ?,
         priority = ?,
         status = ?,
         purchased_at = ?,
@@ -350,6 +365,7 @@ router.put('/:id', (req, res) => {
     nextUrl,
     nextImageUrl,
     nextCategoryId,
+    nextCategoryLabel,
     priority,
     status,
     purchasedAt,

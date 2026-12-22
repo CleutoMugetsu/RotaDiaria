@@ -4,6 +4,22 @@ const { db, getLocalDateString } = require('../db');
 const router = express.Router();
 
 const PERIOD_REGEX = /^\d{4}-\d{2}$/;
+const VALID_CARD_STATUSES = new Set(['active', 'inactive']);
+
+function validateUserAccount(userId, rawAccountId) {
+  if (rawAccountId === undefined || rawAccountId === null || rawAccountId === '') {
+    return { account_id: null };
+  }
+  const aid = Number(rawAccountId);
+  if (!Number.isInteger(aid) || aid <= 0) {
+    return { error: 'Conta vinculada inválida.' };
+  }
+  const acc = db.prepare('SELECT id FROM accounts WHERE id = ? AND user_id = ?').get(aid, userId);
+  if (!acc) {
+    return { notFound: true, error: 'Conta vinculada não encontrada.' };
+  }
+  return { account_id: acc.id };
+}
 
 function formatPeriodLabel(period) {
   const [y, m] = String(period).split('-');
@@ -30,6 +46,7 @@ function getCardsWithMetrics(userId, month) {
     .prepare(`
       SELECT
         c.*,
+        a.name AS account_name,
         ci.id AS invoice_id,
         COALESCE(ci.status, 'pending') AS invoice_status,
         ci.paid_account_id AS paid_account_id,
@@ -55,6 +72,8 @@ function getCardsWithMetrics(userId, month) {
             AND (inv.status IS NULL OR inv.status != 'paid')
         ), 0) AS used_limit
       FROM credit_cards c
+      LEFT JOIN accounts a
+        ON a.id = c.account_id AND a.user_id = c.user_id
       LEFT JOIN card_invoices ci
         ON ci.user_id = c.user_id AND ci.credit_card_id = c.id AND ci.period = ?
       WHERE c.user_id = ?
@@ -68,6 +87,11 @@ function getCardsWithMetrics(userId, month) {
     const usedLimit = Math.max(0, Number(row.used_limit) || 0);
     return {
       ...row,
+      status: row.status || 'active',
+      brand: row.brand || 'Mastercard',
+      note: row.note || null,
+      account_id: row.account_id ?? null,
+      account_name: row.account_name || null,
       limit_amount: limitAmount,
       current_invoice: currentInvoice,
       used_limit: usedLimit,
@@ -100,9 +124,21 @@ router.post('/', (req, res) => {
   const color = typeof req.body?.color === 'string' && req.body.color.trim()
     ? req.body.color.trim()
     : '#a855f7';
+  const status = req.body?.status ? String(req.body.status).trim() : 'active';
+  const brand =
+    typeof req.body?.brand === 'string' && req.body.brand.trim()
+      ? req.body.brand.trim()
+      : 'Mastercard';
+  const note =
+    typeof req.body?.note === 'string' && req.body.note.trim()
+      ? req.body.note.trim()
+      : null;
 
   if (!name) {
     return res.status(400).json({ error: 'O nome do cartão é obrigatório.' });
+  }
+  if (!VALID_CARD_STATUSES.has(status)) {
+    return res.status(400).json({ error: 'Status inválido. Use active ou inactive.' });
   }
   if (!Number.isFinite(limitAmount) || limitAmount < 0) {
     return res.status(400).json({ error: 'Limite inválido.' });
@@ -114,12 +150,28 @@ router.post('/', (req, res) => {
     return res.status(400).json({ error: 'Dia de vencimento deve estar entre 1 e 31.' });
   }
 
+  const accCheck = validateUserAccount(req.userId, req.body?.account_id);
+  if (accCheck.error) {
+    return res.status(accCheck.notFound ? 404 : 400).json({ error: accCheck.error });
+  }
+
   const result = db
     .prepare(`
-      INSERT INTO credit_cards (user_id, name, limit_amount, closing_day, due_day, color)
-      VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO credit_cards (user_id, name, limit_amount, closing_day, due_day, color, status, brand, note, account_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
-    .run(req.userId, name, limitAmount, closingDay, dueDay, color);
+    .run(
+      req.userId,
+      name,
+      limitAmount,
+      closingDay,
+      dueDay,
+      color,
+      status,
+      brand,
+      note,
+      accCheck.account_id
+    );
 
   const month = getLocalDateString().slice(0, 7);
   const created = getCardsWithMetrics(req.userId, month).find(
@@ -168,12 +220,34 @@ router.put('/:id', (req, res) => {
   const color = req.body?.color !== undefined && String(req.body.color).trim()
     ? String(req.body.color).trim()
     : existing.color;
+  const status =
+    req.body?.status !== undefined ? String(req.body.status).trim() : (existing.status || 'active');
+  if (!VALID_CARD_STATUSES.has(status)) {
+    return res.status(400).json({ error: 'Status inválido. Use active ou inactive.' });
+  }
+  const brand =
+    req.body?.brand !== undefined && String(req.body.brand).trim()
+      ? String(req.body.brand).trim()
+      : (existing.brand || 'Mastercard');
+  const note =
+    req.body?.note !== undefined
+      ? (req.body.note !== null && String(req.body.note).trim() ? String(req.body.note).trim() : null)
+      : (existing.note ?? null);
+
+  let nextAccountId = existing.account_id ?? null;
+  if (req.body?.account_id !== undefined) {
+    const accCheck = validateUserAccount(req.userId, req.body.account_id);
+    if (accCheck.error) {
+      return res.status(accCheck.notFound ? 404 : 400).json({ error: accCheck.error });
+    }
+    nextAccountId = accCheck.account_id;
+  }
 
   db.prepare(`
     UPDATE credit_cards
-    SET name = ?, limit_amount = ?, closing_day = ?, due_day = ?, color = ?
+    SET name = ?, limit_amount = ?, closing_day = ?, due_day = ?, color = ?, status = ?, brand = ?, note = ?, account_id = ?
     WHERE id = ? AND user_id = ?
-  `).run(name, limitAmount, closingDay, dueDay, color, id, req.userId);
+  `).run(name, limitAmount, closingDay, dueDay, color, status, brand, note, nextAccountId, id, req.userId);
 
   const month = getLocalDateString().slice(0, 7);
   const updated = getCardsWithMetrics(req.userId, month).find((c) => c.id === id);
