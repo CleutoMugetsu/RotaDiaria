@@ -46,6 +46,7 @@ docker compose up -d --build
 - **No computador:** `http://localhost:3010`
 - **No celular (mesma rede Wi-Fi):** `http://<IP-DO-PC>:3010`
 - O cadastro público está desabilitado. Faça login com `ADMIN_EMAIL` e `ADMIN_PASSWORD` definidos no `.env` (para alterar a senha depois, basta editar o `.env` e rodar `docker compose up -d`).
+- Usuários com perfil **Administrador** veem a aba **Configurações** no menu lateral para cadastrar, editar e excluir outros usuários (cada um com seus próprios dados isolados).
 
 ### Comandos úteis
 

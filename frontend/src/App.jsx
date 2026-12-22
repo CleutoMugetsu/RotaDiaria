@@ -11,6 +11,7 @@ import TicketsPage from './pages/TicketsPage';
 import CalendarPage from './pages/CalendarPage';
 import FinancePage from './pages/FinancePage';
 import CategoriesPage from './pages/CategoriesPage';
+import SettingsPage from './pages/SettingsPage';
 
 export default function App() {
   const { user, loading: authLoading, logout } = useAuth();
@@ -143,6 +144,19 @@ export default function App() {
         );
       case 'categories':
         return <CategoriesPage categories={categories} onChanged={handleDataChanged} />;
+      case 'settings':
+        return user?.role === 'admin' ? (
+          <SettingsPage currentUser={user} />
+        ) : (
+          <DashboardPage
+            categories={taskCategories}
+            refreshKey={refreshKey}
+            onNavigate={setActivePage}
+            onEditTask={openEditTask}
+            onNewRecord={openNewRecord}
+            onDataChanged={handleDataChanged}
+          />
+        );
       case 'dashboard':
       default:
         return (

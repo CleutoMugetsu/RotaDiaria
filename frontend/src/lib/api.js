@@ -91,6 +91,12 @@ export const api = {
     }),
   me: () => request('/auth/me', { ignoreUnauthorized: true }),
 
+  // Admin: Users management
+  getUsers: () => request('/users'),
+  createUser: (payload) => request('/users', { method: 'POST', body: payload }),
+  updateUser: (id, payload) => request(`/users/${id}`, { method: 'PUT', body: payload }),
+  deleteUser: (id) => request(`/users/${id}`, { method: 'DELETE' }),
+
   getDashboard: (date, month) => request(`/dashboard${buildQuery({ date, month })}`),
 
   // Categories

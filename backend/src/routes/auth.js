@@ -20,7 +20,7 @@ router.post('/login', (req, res) => {
   }
 
   const row = db
-    .prepare('SELECT id, name, email, password_hash, created_at FROM users WHERE email = ?')
+    .prepare('SELECT id, name, email, role, password_hash, created_at FROM users WHERE email = ?')
     .get(email);
 
   if (!row || !bcrypt.compareSync(password, row.password_hash)) {
@@ -31,6 +31,7 @@ router.post('/login', (req, res) => {
     id: row.id,
     name: row.name,
     email: row.email,
+    role: row.role || 'user',
     created_at: row.created_at,
   };
   const token = signToken(user);

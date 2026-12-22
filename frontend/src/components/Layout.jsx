@@ -14,6 +14,7 @@ import {
   Layers,
   Database,
   LogOut,
+  Settings,
 } from 'lucide-react';
 
 const NAV_ITEMS = [
@@ -38,7 +39,11 @@ export default function Layout({
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const currentNav = NAV_ITEMS.find((i) => i.id === activePage) || NAV_ITEMS[0];
+  const isAdmin = user?.role === 'admin';
+  const navItems = isAdmin
+    ? [...NAV_ITEMS, { id: 'settings', label: 'Configurações', icon: Settings }]
+    : NAV_ITEMS;
+  const currentNav = navItems.find((i) => i.id === activePage) || navItems[0];
 
   function handleNavClick(id) {
     onNavigate(id);
@@ -98,7 +103,7 @@ export default function Layout({
         </div>
 
         <nav className="flex-1 space-y-1 px-3 py-1">
-          {NAV_ITEMS.map((item) => {
+          {navItems.map((item) => {
             const Icon = item.icon;
             const active = activePage === item.id;
             return (
@@ -144,9 +149,16 @@ export default function Layout({
           {user && (
             <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-950/60">
               <div className="min-w-0">
-                <p className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">
-                  {user.name}
-                </p>
+                <div className="flex items-center gap-1.5">
+                  <p className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    {user.name}
+                  </p>
+                  {isAdmin && (
+                    <span className="shrink-0 rounded bg-indigo-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-indigo-600 dark:text-indigo-300">
+                      Admin
+                    </span>
+                  )}
+                </div>
                 <p className="truncate text-[10px] text-slate-500 dark:text-slate-400">
                   {user.email}
                 </p>

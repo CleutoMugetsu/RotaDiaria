@@ -46,6 +46,7 @@ db.exec(`
     name TEXT NOT NULL,
     email TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('admin', 'user')),
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 `);
@@ -161,6 +162,7 @@ function ensureColumn(table, column, definitionSql) {
   }
 }
 
+ensureColumn('users', 'role', "role TEXT NOT NULL DEFAULT 'user'");
 ensureColumn('tasks', 'user_id', 'user_id INTEGER REFERENCES users(id) ON DELETE CASCADE');
 ensureColumn('tasks', 'is_recurring', 'is_recurring INTEGER NOT NULL DEFAULT 0');
 ensureColumn('tasks', 'recurrence_day', 'recurrence_day INTEGER');
@@ -223,14 +225,14 @@ function ensureAdminUser() {
   }
 
   const existing = db
-    .prepare('SELECT id, name, password_hash FROM users WHERE email = ?')
+    .prepare('SELECT id, name, role, password_hash FROM users WHERE email = ?')
     .get(adminEmail);
 
   if (!existing) {
     const passwordHash = bcrypt.hashSync(adminPassword, 10);
     const createAdmin = db.transaction(() => {
       const result = db
-        .prepare('INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)')
+        .prepare("INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, 'admin')")
         .run(adminName, adminEmail, passwordHash);
       const adminId = Number(result.lastInsertRowid);
 
@@ -250,11 +252,12 @@ function ensureAdminUser() {
 
   const needsPasswordUpdate = !bcrypt.compareSync(adminPassword, existing.password_hash);
   const needsNameUpdate = existing.name !== adminName;
-  if (needsPasswordUpdate || needsNameUpdate) {
+  const needsRoleUpdate = existing.role !== 'admin';
+  if (needsPasswordUpdate || needsNameUpdate || needsRoleUpdate) {
     const nextHash = needsPasswordUpdate
       ? bcrypt.hashSync(adminPassword, 10)
       : existing.password_hash;
-    db.prepare('UPDATE users SET name = ?, password_hash = ? WHERE id = ?').run(
+    db.prepare("UPDATE users SET name = ?, password_hash = ?, role = 'admin' WHERE id = ?").run(
       adminName,
       nextHash,
       existing.id

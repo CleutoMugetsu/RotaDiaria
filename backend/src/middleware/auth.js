@@ -56,7 +56,7 @@ function requireAuth(req, res, next) {
   }
 
   const user = db
-    .prepare('SELECT id, name, email, created_at FROM users WHERE id = ?')
+    .prepare('SELECT id, name, email, role, created_at FROM users WHERE id = ?')
     .get(Number(payload.sub));
 
   if (!user) {
@@ -68,7 +68,15 @@ function requireAuth(req, res, next) {
   return next();
 }
 
+function requireAdmin(req, res, next) {
+  if (req.user?.role !== 'admin') {
+    return res.status(403).json({ error: 'Acesso restrito ao administrador.' });
+  }
+  return next();
+}
+
 module.exports = {
   signToken,
   requireAuth,
+  requireAdmin,
 };

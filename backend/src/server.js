@@ -3,9 +3,10 @@ const path = require('path');
 const express = require('express');
 const cors = require('cors');
 const { dbPath } = require('./db');
-const { requireAuth } = require('./middleware/auth');
+const { requireAuth, requireAdmin } = require('./middleware/auth');
 
 const authRouter = require('./routes/auth');
+const usersRouter = require('./routes/users');
 const categoriesRouter = require('./routes/categories');
 const tasksRouter = require('./routes/tasks');
 const routinesRouter = require('./routes/routines');
@@ -33,6 +34,9 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.use('/api/auth', authRouter);
+
+// Admin-only endpoints
+app.use('/api/users', requireAuth, requireAdmin, usersRouter);
 
 // Protected endpoints (strictly isolated by req.userId)
 app.use('/api/categories', requireAuth, categoriesRouter);
