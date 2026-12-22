@@ -6,7 +6,7 @@ const router = express.Router();
 router.get('/export', (req, res) => {
   const uid = req.userId;
   const payload = {
-    version: 2,
+    version: 3,
     exported_at: new Date().toISOString(),
     data: {
       categories: db.prepare('SELECT * FROM categories WHERE user_id = ? ORDER BY id ASC').all(uid),
@@ -23,6 +23,9 @@ router.get('/export', (req, res) => {
       accounts: db.prepare('SELECT * FROM accounts WHERE user_id = ? ORDER BY id ASC').all(uid),
       credit_cards: db
         .prepare('SELECT * FROM credit_cards WHERE user_id = ? ORDER BY id ASC')
+        .all(uid),
+      card_invoices: db
+        .prepare('SELECT * FROM card_invoices WHERE user_id = ? ORDER BY id ASC')
         .all(uid),
       transactions: db
         .prepare('SELECT * FROM transactions WHERE user_id = ? ORDER BY id ASC')
@@ -59,11 +62,13 @@ router.post('/import', (req, res) => {
   const taskComments = Array.isArray(data.task_comments) ? data.task_comments : [];
   const accounts = Array.isArray(data.accounts) ? data.accounts : [];
   const creditCards = Array.isArray(data.credit_cards) ? data.credit_cards : [];
+  const cardInvoices = Array.isArray(data.card_invoices) ? data.card_invoices : [];
   const transactions = Array.isArray(data.transactions) ? data.transactions : [];
 
   const restore = db.transaction(() => {
     // Delete strictly this user's data
     db.prepare('DELETE FROM transactions WHERE user_id = ?').run(uid);
+    db.prepare('DELETE FROM card_invoices WHERE user_id = ?').run(uid);
     db.prepare('DELETE FROM routine_logs WHERE user_id = ?').run(uid);
     db.prepare('DELETE FROM task_comments WHERE user_id = ?').run(uid);
     db.prepare('DELETE FROM tasks WHERE user_id = ?').run(uid);
@@ -72,12 +77,12 @@ router.post('/import', (req, res) => {
     db.prepare('DELETE FROM accounts WHERE user_id = ?').run(uid);
     db.prepare('DELETE FROM categories WHERE user_id = ?').run(uid);
 
-    // Maps old IDs -> new IDs so multi-user PKs never collide
     const categoryIdMap = new Map();
     const taskIdMap = new Map();
     const routineIdMap = new Map();
     const accountIdMap = new Map();
     const cardIdMap = new Map();
+    const invoiceIdMap = new Map();
 
     const insertCategory = db.prepare(`
       INSERT OR IGNORE INTO categories (user_id, name, color, icon, type, created_at)
@@ -161,8 +166,8 @@ router.post('/import', (req, res) => {
     }
 
     const insertAccount = db.prepare(`
-      INSERT INTO accounts (user_id, name, type, initial_balance, color, created_at)
-      VALUES (?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
+      INSERT INTO accounts (user_id, name, type, initial_balance, color, exclude_from_balance, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
     `);
     for (const a of accounts) {
       const accType = ['checking', 'savings', 'cash'].includes(a.type) ? a.type : 'checking';
@@ -172,6 +177,7 @@ router.post('/import', (req, res) => {
         accType,
         Number(a.initial_balance) || 0,
         a.color || '#3b82f6',
+        a.exclude_from_balance ? 1 : 0,
         a.created_at || null
       );
       if (a.id !== undefined) accountIdMap.set(a.id, Number(r.lastInsertRowid));
@@ -194,12 +200,35 @@ router.post('/import', (req, res) => {
       if (cc.id !== undefined) cardIdMap.set(cc.id, Number(r.lastInsertRowid));
     }
 
+    const insertInvoice = db.prepare(`
+      INSERT INTO card_invoices (
+        user_id, credit_card_id, period, status, paid_account_id, paid_at, created_at, updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), COALESCE(?, datetime('now')))
+    `);
+    for (const inv of cardInvoices) {
+      const mappedCardId = cardIdMap.get(inv.credit_card_id);
+      if (!mappedCardId) continue;
+      const r = insertInvoice.run(
+        uid,
+        mappedCardId,
+        inv.period,
+        inv.status === 'paid' ? 'paid' : 'pending',
+        inv.paid_account_id ? (accountIdMap.get(inv.paid_account_id) || null) : null,
+        inv.paid_at || null,
+        inv.created_at || null,
+        inv.updated_at || null
+      );
+      if (inv.id !== undefined) invoiceIdMap.set(inv.id, Number(r.lastInsertRowid));
+    }
+
     const insertTransaction = db.prepare(`
       INSERT INTO transactions (
         user_id, description, amount, type, category_id, date, status,
-        account_id, credit_card_id, task_id, created_at, updated_at
+        account_id, credit_card_id, task_id, invoice_period, is_invoice_payment, invoice_id,
+        created_at, updated_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), COALESCE(?, datetime('now')))
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), COALESCE(?, datetime('now')))
     `);
     for (const tr of transactions) {
       insertTransaction.run(
@@ -213,12 +242,14 @@ router.post('/import', (req, res) => {
         tr.account_id ? (accountIdMap.get(tr.account_id) || null) : null,
         tr.credit_card_id ? (cardIdMap.get(tr.credit_card_id) || null) : null,
         tr.task_id ? (taskIdMap.get(tr.task_id) || null) : null,
+        tr.invoice_period || null,
+        tr.is_invoice_payment ? 1 : 0,
+        tr.invoice_id ? (invoiceIdMap.get(tr.invoice_id) || null) : null,
         tr.created_at || null,
         tr.updated_at || null
       );
     }
 
-    // Ensure starter categories exist if backup had none
     const catCount = db
       .prepare('SELECT COUNT(*) AS count FROM categories WHERE user_id = ?')
       .get(uid).count;
@@ -245,6 +276,7 @@ router.post('/import', (req, res) => {
       routine_logs: db.prepare('SELECT COUNT(*) AS count FROM routine_logs WHERE user_id = ?').get(uid).count,
       accounts: db.prepare('SELECT COUNT(*) AS count FROM accounts WHERE user_id = ?').get(uid).count,
       credit_cards: db.prepare('SELECT COUNT(*) AS count FROM credit_cards WHERE user_id = ?').get(uid).count,
+      card_invoices: db.prepare('SELECT COUNT(*) AS count FROM card_invoices WHERE user_id = ?').get(uid).count,
       transactions: db.prepare('SELECT COUNT(*) AS count FROM transactions WHERE user_id = ?').get(uid).count,
     },
   });

@@ -1,5 +1,6 @@
 const express = require('express');
 const { db, getLocalDateString } = require('../db');
+const { deriveCreditCardPeriod } = require('../lib/cardPeriod');
 
 const router = express.Router();
 
@@ -24,11 +25,20 @@ const TRANSACTION_SELECT = `
   LEFT JOIN tasks tk ON tk.id = t.task_id AND tk.user_id = t.user_id
 `;
 
+function normalizeTransaction(row) {
+  if (!row) return null;
+  return {
+    ...row,
+    is_invoice_payment: Boolean(row.is_invoice_payment),
+  };
+}
+
 function validateReferences(userId, { category_id, account_id, credit_card_id, task_id }) {
   const result = {
     category_id: null,
     account_id: null,
     credit_card_id: null,
+    credit_card: null,
     task_id: null,
   };
 
@@ -53,10 +63,11 @@ function validateReferences(userId, { category_id, account_id, credit_card_id, t
   if (credit_card_id !== undefined && credit_card_id !== null && credit_card_id !== '') {
     const ccid = Number(credit_card_id);
     const row = db
-      .prepare('SELECT id FROM credit_cards WHERE id = ? AND user_id = ?')
+      .prepare('SELECT id, closing_day, due_day FROM credit_cards WHERE id = ? AND user_id = ?')
       .get(ccid, userId);
     if (!row) return { error: 'Cartão de crédito inválido para este usuário.' };
     result.credit_card_id = row.id;
+    result.credit_card = row;
   }
 
   if (task_id !== undefined && task_id !== null && task_id !== '') {
@@ -78,6 +89,7 @@ router.get('/summary', (req, res) => {
   }
 
   const uid = req.userId;
+  // Exclude internal invoice payment debits so expenses are never double-counted
   const totals = db
     .prepare(`
       SELECT
@@ -88,10 +100,13 @@ router.get('/summary', (req, res) => {
         COALESCE(SUM(CASE WHEN type = 'expense' AND status = 'paid' THEN amount ELSE 0 END), 0) AS expense_paid,
         COALESCE(SUM(CASE WHEN type = 'expense' AND status = 'pending' THEN amount ELSE 0 END), 0) AS expense_pending
       FROM transactions
-      WHERE user_id = ? AND substr(date, 1, 7) = ?
+      WHERE user_id = ?
+        AND is_invoice_payment = 0
+        AND substr(date, 1, 7) = ?
     `)
     .get(uid, month);
 
+  // Include invoice payment debits in real account balances, but ignore accounts marked exclude_from_balance
   const accTotals = db
     .prepare(`
       SELECT
@@ -99,10 +114,13 @@ router.get('/summary', (req, res) => {
         COALESCE((
           SELECT SUM(CASE WHEN t.type = 'income' THEN t.amount ELSE -t.amount END)
           FROM transactions t
-          WHERE t.user_id = ? AND t.status = 'paid' AND t.account_id IS NOT NULL
+          INNER JOIN accounts ta ON ta.id = t.account_id AND ta.user_id = t.user_id
+          WHERE t.user_id = ?
+            AND t.status = 'paid'
+            AND ta.exclude_from_balance = 0
         ), 0) AS paid_net
       FROM accounts a
-      WHERE a.user_id = ?
+      WHERE a.user_id = ? AND a.exclude_from_balance = 0
     `)
     .get(uid, uid);
 
@@ -128,16 +146,38 @@ router.get('/summary', (req, res) => {
 });
 
 router.get('/', (req, res) => {
-  const { month, date, type, status, category_id, account_id, credit_card_id, task_id, search } =
-    req.query;
+  const {
+    month,
+    invoice_period,
+    date,
+    type,
+    status,
+    category_id,
+    account_id,
+    credit_card_id,
+    task_id,
+    search,
+  } = req.query;
   const conditions = ['t.user_id = ?'];
   const params = [req.userId];
+
+  if (invoice_period) {
+    if (!/^\d{4}-\d{2}$/.test(String(invoice_period))) {
+      return res.status(400).json({ error: 'Formato de período de fatura inválido. Use YYYY-MM.' });
+    }
+    conditions.push('COALESCE(t.invoice_period, substr(t.date, 1, 7)) = ?');
+    params.push(String(invoice_period));
+  }
 
   if (month) {
     if (!/^\d{4}-\d{2}$/.test(String(month))) {
       return res.status(400).json({ error: 'Formato de mês inválido. Use YYYY-MM.' });
     }
-    conditions.push('substr(t.date, 1, 7) = ?');
+    if (credit_card_id) {
+      conditions.push('COALESCE(t.invoice_period, substr(t.date, 1, 7)) = ?');
+    } else {
+      conditions.push('substr(t.date, 1, 7) = ?');
+    }
     params.push(String(month));
   }
 
@@ -197,7 +237,7 @@ router.get('/', (req, res) => {
   `;
 
   const rows = db.prepare(sql).all(...params);
-  return res.json(rows);
+  return res.json(rows.map(normalizeTransaction));
 });
 
 router.post('/', (req, res) => {
@@ -228,13 +268,17 @@ router.post('/', (req, res) => {
     return res.status(400).json({ error: refs.error });
   }
 
+  const invoicePeriod = refs.credit_card
+    ? deriveCreditCardPeriod(date, refs.credit_card.closing_day, refs.credit_card.due_day)
+    : null;
+
   const result = db
     .prepare(`
       INSERT INTO transactions (
         user_id, description, amount, type, category_id, date, status,
-        account_id, credit_card_id, task_id
+        account_id, credit_card_id, task_id, invoice_period, is_invoice_payment
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
     `)
     .run(
       req.userId,
@@ -246,14 +290,15 @@ router.post('/', (req, res) => {
       status,
       refs.account_id,
       refs.credit_card_id,
-      refs.task_id
+      refs.task_id,
+      invoicePeriod
     );
 
   const created = db
     .prepare(`${TRANSACTION_SELECT} WHERE t.id = ? AND t.user_id = ?`)
     .get(result.lastInsertRowid, req.userId);
 
-  return res.status(201).json(created);
+  return res.status(201).json(normalizeTransaction(created));
 });
 
 router.put('/:id', (req, res) => {
@@ -307,6 +352,12 @@ router.put('/:id', (req, res) => {
     return res.status(400).json({ error: refs.error });
   }
 
+  const invoicePeriod = existing.is_invoice_payment
+    ? existing.invoice_period
+    : refs.credit_card
+    ? deriveCreditCardPeriod(date, refs.credit_card.closing_day, refs.credit_card.due_day)
+    : null;
+
   db.prepare(`
     UPDATE transactions
     SET description = ?,
@@ -318,6 +369,7 @@ router.put('/:id', (req, res) => {
         account_id = ?,
         credit_card_id = ?,
         task_id = ?,
+        invoice_period = ?,
         updated_at = datetime('now')
     WHERE id = ? AND user_id = ?
   `).run(
@@ -330,6 +382,7 @@ router.put('/:id', (req, res) => {
     refs.account_id,
     refs.credit_card_id,
     refs.task_id,
+    invoicePeriod,
     id,
     req.userId
   );
@@ -338,7 +391,7 @@ router.put('/:id', (req, res) => {
     .prepare(`${TRANSACTION_SELECT} WHERE t.id = ? AND t.user_id = ?`)
     .get(id, req.userId);
 
-  return res.json(updated);
+  return res.json(normalizeTransaction(updated));
 });
 
 router.patch('/:id/status', (req, res) => {
@@ -374,7 +427,7 @@ router.patch('/:id/status', (req, res) => {
     .prepare(`${TRANSACTION_SELECT} WHERE t.id = ? AND t.user_id = ?`)
     .get(id, req.userId);
 
-  return res.json(updated);
+  return res.json(normalizeTransaction(updated));
 });
 
 router.delete('/:id', (req, res) => {

@@ -122,7 +122,7 @@ router.get('/', (req, res) => {
     .all(uid)
     .map(normalizeTask);
 
-  // Unified Finance metrics
+  // Unified Finance metrics (excludes internal invoice payment debits from income/expense)
   const monthFinance = db
     .prepare(`
       SELECT
@@ -133,7 +133,7 @@ router.get('/', (req, res) => {
         COUNT(CASE WHEN status = 'pending' THEN 1 END) AS pendingTransactionsCount,
         COALESCE(SUM(CASE WHEN status = 'pending' AND type = 'expense' THEN amount ELSE 0 END), 0) AS pendingTransactionsTotal
       FROM transactions
-      WHERE user_id = ? AND substr(date, 1, 7) = ?
+      WHERE user_id = ? AND is_invoice_payment = 0 AND substr(date, 1, 7) = ?
     `)
     .get(uid, month);
 
@@ -144,12 +144,13 @@ router.get('/', (req, res) => {
         COALESCE((
           SELECT SUM(CASE WHEN t.type = 'income' THEN t.amount ELSE -t.amount END)
           FROM transactions t
+          INNER JOIN accounts ta ON ta.id = t.account_id AND ta.user_id = t.user_id
           WHERE t.user_id = ?
             AND t.status = 'paid'
-            AND t.account_id IS NOT NULL
+            AND ta.exclude_from_balance = 0
         ), 0) AS paid_net
       FROM accounts a
-      WHERE a.user_id = ?
+      WHERE a.user_id = ? AND a.exclude_from_balance = 0
     `)
     .get(uid, uid);
 
@@ -164,7 +165,7 @@ router.get('/', (req, res) => {
         c.icon AS category_icon
       FROM transactions t
       LEFT JOIN categories c ON c.id = t.category_id AND c.user_id = t.user_id
-      WHERE t.user_id = ? AND t.status = 'pending'
+      WHERE t.user_id = ? AND t.status = 'pending' AND t.is_invoice_payment = 0
       ORDER BY t.date ASC, t.id ASC
       LIMIT 5
     `)

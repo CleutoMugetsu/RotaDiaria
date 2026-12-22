@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const bcrypt = require('bcryptjs');
 const Database = require('better-sqlite3');
+const { deriveCreditCardPeriod } = require('./lib/cardPeriod');
 
 // Load root .env automatically for local dev (without overwriting existing env vars)
 (function loadEnvFile() {
@@ -123,6 +124,7 @@ db.exec(`
     type TEXT NOT NULL DEFAULT 'checking' CHECK(type IN ('checking', 'savings', 'cash')),
     initial_balance REAL NOT NULL DEFAULT 0,
     color TEXT NOT NULL DEFAULT '#3b82f6',
+    exclude_from_balance INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
@@ -137,6 +139,19 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
+  CREATE TABLE IF NOT EXISTS card_invoices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    credit_card_id INTEGER NOT NULL REFERENCES credit_cards(id) ON DELETE CASCADE,
+    period TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'paid')),
+    paid_account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+    paid_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(user_id, credit_card_id, period)
+  );
+
   CREATE TABLE IF NOT EXISTS transactions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -149,6 +164,9 @@ db.exec(`
     account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
     credit_card_id INTEGER REFERENCES credit_cards(id) ON DELETE SET NULL,
     task_id INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
+    invoice_period TEXT,
+    is_invoice_payment INTEGER NOT NULL DEFAULT 0,
+    invoice_id INTEGER REFERENCES card_invoices(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
@@ -170,6 +188,30 @@ ensureColumn('tasks', 'recurrence_generated', 'recurrence_generated INTEGER NOT 
 ensureColumn('daily_routines', 'user_id', 'user_id INTEGER REFERENCES users(id) ON DELETE CASCADE');
 ensureColumn('routine_logs', 'user_id', 'user_id INTEGER REFERENCES users(id) ON DELETE CASCADE');
 ensureColumn('task_comments', 'user_id', 'user_id INTEGER REFERENCES users(id) ON DELETE CASCADE');
+ensureColumn('accounts', 'exclude_from_balance', 'exclude_from_balance INTEGER NOT NULL DEFAULT 0');
+ensureColumn('transactions', 'invoice_period', 'invoice_period TEXT');
+ensureColumn('transactions', 'is_invoice_payment', 'is_invoice_payment INTEGER NOT NULL DEFAULT 0');
+ensureColumn('transactions', 'invoice_id', 'invoice_id INTEGER REFERENCES card_invoices(id) ON DELETE SET NULL');
+
+// Backfill invoice_period for existing credit card transactions
+const legacyCardTxs = db
+  .prepare(`
+    SELECT t.id, t.date, cc.closing_day, cc.due_day
+    FROM transactions t
+    INNER JOIN credit_cards cc ON cc.id = t.credit_card_id
+    WHERE t.credit_card_id IS NOT NULL AND t.invoice_period IS NULL
+  `)
+  .all();
+if (legacyCardTxs.length > 0) {
+  const updatePeriodStmt = db.prepare('UPDATE transactions SET invoice_period = ? WHERE id = ?');
+  const backfillTx = db.transaction((rows) => {
+    for (const row of rows) {
+      const period = deriveCreditCardPeriod(row.date, row.closing_day, row.due_day);
+      if (period) updatePeriodStmt.run(period, row.id);
+    }
+  });
+  backfillTx(legacyCardTxs);
+}
 
 // 5. Indexes
 db.exec(`
@@ -185,10 +227,13 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_task_comments_task_id ON task_comments(task_id);
   CREATE INDEX IF NOT EXISTS idx_accounts_user_id ON accounts(user_id);
   CREATE INDEX IF NOT EXISTS idx_credit_cards_user_id ON credit_cards(user_id);
+  CREATE INDEX IF NOT EXISTS idx_card_invoices_user_id ON card_invoices(user_id);
+  CREATE INDEX IF NOT EXISTS idx_card_invoices_card_period ON card_invoices(credit_card_id, period);
   CREATE INDEX IF NOT EXISTS idx_transactions_user_id ON transactions(user_id);
   CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(date);
   CREATE INDEX IF NOT EXISTS idx_transactions_account_id ON transactions(account_id);
   CREATE INDEX IF NOT EXISTS idx_transactions_credit_card_id ON transactions(credit_card_id);
+  CREATE INDEX IF NOT EXISTS idx_transactions_invoice_period ON transactions(invoice_period);
   CREATE INDEX IF NOT EXISTS idx_transactions_task_id ON transactions(task_id);
 `);
 

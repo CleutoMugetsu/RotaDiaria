@@ -23,6 +23,7 @@ function getAccountsWithBalance(userId) {
 
   return rows.map((row) => ({
     ...row,
+    exclude_from_balance: Boolean(row.exclude_from_balance),
     paid_income: Number(row.paid_income) || 0,
     paid_expense: Number(row.paid_expense) || 0,
     current_balance:
@@ -46,6 +47,7 @@ router.post('/', (req, res) => {
   const color = typeof req.body?.color === 'string' && req.body.color.trim()
     ? req.body.color.trim()
     : '#3b82f6';
+  const excludeFromBalance = req.body?.exclude_from_balance ? 1 : 0;
 
   if (!name) {
     return res.status(400).json({ error: 'O nome da conta é obrigatório.' });
@@ -59,9 +61,9 @@ router.post('/', (req, res) => {
 
   const result = db
     .prepare(
-      'INSERT INTO accounts (user_id, name, type, initial_balance, color) VALUES (?, ?, ?, ?, ?)'
+      'INSERT INTO accounts (user_id, name, type, initial_balance, color, exclude_from_balance) VALUES (?, ?, ?, ?, ?, ?)'
     )
-    .run(req.userId, name, type, initialBalance, color);
+    .run(req.userId, name, type, initialBalance, color, excludeFromBalance);
 
   const created = getAccountsWithBalance(req.userId).find(
     (a) => a.id === Number(result.lastInsertRowid)
@@ -103,12 +105,16 @@ router.put('/:id', (req, res) => {
   const color = req.body?.color !== undefined && String(req.body.color).trim()
     ? String(req.body.color).trim()
     : existing.color;
+  const excludeFromBalance =
+    req.body?.exclude_from_balance !== undefined
+      ? (req.body.exclude_from_balance ? 1 : 0)
+      : existing.exclude_from_balance;
 
   db.prepare(`
     UPDATE accounts
-    SET name = ?, type = ?, initial_balance = ?, color = ?
+    SET name = ?, type = ?, initial_balance = ?, color = ?, exclude_from_balance = ?
     WHERE id = ? AND user_id = ?
-  `).run(name, type, initialBalance, color, id, req.userId);
+  `).run(name, type, initialBalance, color, excludeFromBalance, id, req.userId);
 
   const updated = getAccountsWithBalance(req.userId).find((a) => a.id === id);
   return res.json(updated);
