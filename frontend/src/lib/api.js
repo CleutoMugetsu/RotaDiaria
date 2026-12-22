@@ -82,13 +82,6 @@ export const api = {
   health: () => request('/health', { skipAuth: true, ignoreUnauthorized: true }),
 
   // Auth
-  register: (payload) =>
-    request('/auth/register', {
-      method: 'POST',
-      body: payload,
-      skipAuth: true,
-      ignoreUnauthorized: true,
-    }),
   login: (payload) =>
     request('/auth/login', {
       method: 'POST',

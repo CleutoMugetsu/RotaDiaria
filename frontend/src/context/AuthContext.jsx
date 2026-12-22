@@ -50,15 +50,8 @@ export function AuthProvider({ children }) {
     return res.user;
   }, []);
 
-  const register = useCallback(async (name, email, password) => {
-    const res = await api.register({ name, email, password });
-    setAuthToken(res.token);
-    setUser(res.user);
-    return res.user;
-  }, []);
-
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, logout }}>
       {children}
     </AuthContext.Provider>
   );

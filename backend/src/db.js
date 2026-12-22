@@ -1,6 +1,31 @@
 const fs = require('fs');
 const path = require('path');
+const bcrypt = require('bcryptjs');
 const Database = require('better-sqlite3');
+
+// Load root .env automatically for local dev (without overwriting existing env vars)
+(function loadEnvFile() {
+  const envPath = path.resolve(__dirname, '../../.env');
+  if (!fs.existsSync(envPath)) return;
+  const content = fs.readFileSync(envPath, 'utf8');
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eqIndex = line.indexOf('=');
+    if (eqIndex <= 0) continue;
+    const key = line.slice(0, eqIndex).trim();
+    let value = line.slice(eqIndex + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    if (process.env[key] === undefined) {
+      process.env[key] = value;
+    }
+  }
+})();
 
 const dbPath = process.env.DB_PATH
   ? path.resolve(process.env.DB_PATH)
@@ -186,6 +211,59 @@ const seedDefaultCategoriesForUser = db.transaction((userId) => {
     insertStarterCategory.run({ user_id: userId, ...cat });
   }
 });
+
+function ensureAdminUser() {
+  const adminName = (process.env.ADMIN_NAME || 'Administrador').trim() || 'Administrador';
+  const adminEmail = (process.env.ADMIN_EMAIL || 'admin@rotina.local').trim().toLowerCase();
+  const adminPassword = process.env.ADMIN_PASSWORD || '';
+
+  if (!adminPassword) {
+    console.warn('[Auth] ADMIN_PASSWORD não definida no .env — usuário admin padrão não foi criado/atualizado.');
+    return;
+  }
+
+  const existing = db
+    .prepare('SELECT id, name, password_hash FROM users WHERE email = ?')
+    .get(adminEmail);
+
+  if (!existing) {
+    const passwordHash = bcrypt.hashSync(adminPassword, 10);
+    const createAdmin = db.transaction(() => {
+      const result = db
+        .prepare('INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)')
+        .run(adminName, adminEmail, passwordHash);
+      const adminId = Number(result.lastInsertRowid);
+
+      // Claim any legacy v1 rows without user_id
+      db.prepare('UPDATE tasks SET user_id = ? WHERE user_id IS NULL').run(adminId);
+      db.prepare('UPDATE daily_routines SET user_id = ? WHERE user_id IS NULL').run(adminId);
+      db.prepare('UPDATE routine_logs SET user_id = ? WHERE user_id IS NULL').run(adminId);
+      db.prepare('UPDATE task_comments SET user_id = ? WHERE user_id IS NULL').run(adminId);
+
+      seedDefaultCategoriesForUser(adminId);
+      return adminId;
+    });
+    createAdmin();
+    console.log(`[Auth] Usuário admin padrão criado: ${adminEmail}`);
+    return;
+  }
+
+  const needsPasswordUpdate = !bcrypt.compareSync(adminPassword, existing.password_hash);
+  const needsNameUpdate = existing.name !== adminName;
+  if (needsPasswordUpdate || needsNameUpdate) {
+    const nextHash = needsPasswordUpdate
+      ? bcrypt.hashSync(adminPassword, 10)
+      : existing.password_hash;
+    db.prepare('UPDATE users SET name = ?, password_hash = ? WHERE id = ?').run(
+      adminName,
+      nextHash,
+      existing.id
+    );
+    console.log(`[Auth] Credenciais do usuário admin sincronizadas com .env: ${adminEmail}`);
+  }
+}
+
+ensureAdminUser();
 
 function getLocalDateString(date = new Date()) {
   const year = date.getFullYear();

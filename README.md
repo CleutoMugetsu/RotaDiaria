@@ -33,14 +33,19 @@ Aplicação web **100% offline, self-hosted e multiusuário** para controle híb
 git clone https://github.com/CleutoMugetsu/RotaDiaria.git
 cd RotaDiaria
 
-# 2. Construa a imagem e suba o container em segundo plano
+# 2. Crie o arquivo .env com as credenciais do usuário admin padrão
+cp .env.example .env
+# (No PowerShell: Copy-Item .env.example .env)
+# Edite ADMIN_NAME, ADMIN_EMAIL e ADMIN_PASSWORD conforme desejar
+
+# 3. Construa a imagem e suba o container em segundo plano
 docker compose up -d --build
 ```
 
 ### Acesso
 - **No computador:** `http://localhost:3010`
 - **No celular (mesma rede Wi-Fi):** `http://<IP-DO-PC>:3010`
-- Ao abrir pela primeira vez, clique em **Criar conta**. O primeiro usuário cadastrado recebe 8 categorias iniciais (e herda eventuais registros legados existentes no banco).
+- O cadastro público está desabilitado. Faça login com `ADMIN_EMAIL` e `ADMIN_PASSWORD` definidos no `.env` (para alterar a senha depois, basta editar o `.env` e rodar `docker compose up -d`).
 
 ### Comandos úteis
 
@@ -94,6 +99,9 @@ npm run dev
 
 | Variável | Padrão | Descrição |
 | :--- | :--- | :--- |
+| `ADMIN_NAME` | `Administrador` | Nome do usuário admin padrão |
+| `ADMIN_EMAIL` | `admin@rotina.local` | E-mail de login do admin padrão |
+| `ADMIN_PASSWORD` | *(definida no `.env`)* | Senha do admin (sincronizada ao reiniciar) |
 | `PORT` | `3000` | Porta interna do Express |
 | `DB_PATH` | `./data/database.sqlite` | Caminho do arquivo SQLite |
 | `JWT_SECRET` | Gerado em `./data/.jwt_secret` | Segredo para assinatura dos tokens JWT |

@@ -1,49 +1,32 @@
 import { useState } from 'react';
-import { Layers, Mail, Lock, User, AlertCircle, ArrowRight } from 'lucide-react';
+import { Layers, Mail, Lock, AlertCircle, ArrowRight } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export default function AuthPage() {
-  const { login, register } = useAuth();
-  const [mode, setMode] = useState('login'); // 'login' | 'register'
-  const [name, setName] = useState('');
+  const { login } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const isRegister = mode === 'register';
-
-  function switchMode(nextMode) {
-    setMode(nextMode);
-    setError('');
-  }
-
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
 
-    if (isRegister && name.trim().length < 2) {
-      setError('Informe seu nome (mínimo 2 caracteres).');
-      return;
-    }
     if (!email.trim()) {
       setError('Informe seu e-mail.');
       return;
     }
-    if (password.length < 6) {
-      setError('A senha deve ter pelo menos 6 caracteres.');
+    if (!password) {
+      setError('Informe sua senha.');
       return;
     }
 
     try {
       setSubmitting(true);
-      if (isRegister) {
-        await register(name.trim(), email.trim(), password);
-      } else {
-        await login(email.trim(), password);
-      }
+      await login(email.trim(), password);
     } catch (err) {
-      setError(err.message || 'Erro ao autenticar.');
+      setError(err.message || 'E-mail ou senha inválidos.');
     } finally {
       setSubmitting(false);
     }
@@ -63,29 +46,11 @@ export default function AuthPage() {
         </div>
 
         <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl">
-          <div className="grid grid-cols-2 border-b border-slate-800 p-1.5">
-            <button
-              type="button"
-              onClick={() => switchMode('login')}
-              className={`rounded-xl py-2 text-sm font-semibold transition ${
-                !isRegister
-                  ? 'bg-indigo-600 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-slate-100'
-              }`}
-            >
-              Entrar
-            </button>
-            <button
-              type="button"
-              onClick={() => switchMode('register')}
-              className={`rounded-xl py-2 text-sm font-semibold transition ${
-                isRegister
-                  ? 'bg-indigo-600 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-slate-100'
-              }`}
-            >
-              Criar conta
-            </button>
+          <div className="border-b border-slate-800 px-6 py-4">
+            <h2 className="text-base font-semibold text-slate-100">Entrar</h2>
+            <p className="mt-0.5 text-xs text-slate-400">
+              Informe suas credenciais para acessar o painel.
+            </p>
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-4 p-6">
@@ -96,36 +61,22 @@ export default function AuthPage() {
               </div>
             )}
 
-            {isRegister && (
-              <div>
-                <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">
-                  Nome
-                </label>
-                <div className="relative">
-                  <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-                  <input
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Seu nome ou empresa"
-                    autoComplete="name"
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pl-10 pr-3.5 text-sm text-slate-100 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
-                  />
-                </div>
-              </div>
-            )}
-
             <div>
-              <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">
+              <label
+                htmlFor="login-email"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400"
+              >
                 E-mail
               </label>
               <div className="relative">
                 <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
                 <input
+                  id="login-email"
+                  name="email"
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="voce@exemplo.com"
+                  placeholder="admin@rotina.local"
                   autoComplete="email"
                   className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pl-10 pr-3.5 text-sm text-slate-100 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
                 />
@@ -133,17 +84,22 @@ export default function AuthPage() {
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400">
+              <label
+                htmlFor="login-password"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-400"
+              >
                 Senha
               </label>
               <div className="relative">
                 <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
                 <input
+                  id="login-password"
+                  name="password"
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder={isRegister ? 'Mínimo 6 caracteres' : 'Sua senha'}
-                  autoComplete={isRegister ? 'new-password' : 'current-password'}
+                  placeholder="Sua senha"
+                  autoComplete="current-password"
                   className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pl-10 pr-3.5 text-sm text-slate-100 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
                 />
               </div>
@@ -154,14 +110,14 @@ export default function AuthPage() {
               disabled={submitting}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm shadow-indigo-500/25 transition hover:bg-indigo-500 disabled:opacity-60"
             >
-              <span>{submitting ? 'Aguarde...' : isRegister ? 'Criar minha conta' : 'Entrar'}</span>
+              <span>{submitting ? 'Entrando...' : 'Entrar'}</span>
               <ArrowRight className="h-4 w-4" />
             </button>
           </form>
         </div>
 
         <p className="text-center text-xs text-slate-500">
-          100% offline e self-hosted • Seus dados ficam isolados no SQLite local.
+          Acesso restrito • Credenciais configuradas no arquivo <code className="text-slate-400">.env</code>
         </p>
       </div>
     </div>
