@@ -235,10 +235,10 @@ router.post('/import', (req, res) => {
         account_id, transfer_account_id, credit_card_id, task_id,
         invoice_period, is_invoice_payment, invoice_id,
         condition, payment_method, installment_group_id, installment_number, installment_total,
-        recurrence_group_id, recurrence_frequency,
+        recurrence_group_id, recurrence_frequency, external_id,
         created_at, updated_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), COALESCE(?, datetime('now')))
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), COALESCE(?, datetime('now')))
     `);
     for (const tr of transactions) {
       const txType = ['income', 'expense', 'transfer'].includes(tr.type) ? tr.type : 'expense';
@@ -265,6 +265,7 @@ router.post('/import', (req, res) => {
         tr.installment_total ?? null,
         tr.recurrence_group_id || null,
         tr.recurrence_frequency || null,
+        tr.external_id || null,
         tr.created_at || null,
         tr.updated_at || null
       );

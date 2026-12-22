@@ -20,6 +20,7 @@ const creditCardsRouter = require('./routes/creditCards');
 const transactionsRouter = require('./routes/transactions');
 const budgetsRouter = require('./routes/budgets');
 const financeAnalyticsRouter = require('./routes/financeAnalytics');
+const ofxImportRouter = require('./routes/ofxImport');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -56,6 +57,7 @@ app.use('/api/accounts', requireAuth, accountsRouter);
 app.use('/api/credit-cards', requireAuth, creditCardsRouter);
 app.use('/api/transactions', requireAuth, transactionsRouter);
 app.use('/api/budgets', requireAuth, budgetsRouter);
+app.use('/api/finance/ofx', requireAuth, ofxImportRouter);
 app.use('/api/finance', requireAuth, financeAnalyticsRouter);
 
 app.use('/api/*', (_req, res) => {

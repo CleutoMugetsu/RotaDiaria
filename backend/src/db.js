@@ -200,6 +200,7 @@ db.exec(`
     recurrence_group_id TEXT,
     recurrence_frequency TEXT,
     transfer_account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+    external_id TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
@@ -289,6 +290,7 @@ ensureColumn('transactions', 'installment_total', 'installment_total INTEGER');
 ensureColumn('transactions', 'recurrence_group_id', 'recurrence_group_id TEXT');
 ensureColumn('transactions', 'recurrence_frequency', 'recurrence_frequency TEXT');
 ensureColumn('transactions', 'transfer_account_id', 'transfer_account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL');
+ensureColumn('transactions', 'external_id', 'external_id TEXT');
 
 // Backfill invoice_period for existing credit card transactions
 const legacyCardTxs = db
@@ -339,6 +341,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_transactions_transfer_account_id ON transactions(transfer_account_id);
   CREATE INDEX IF NOT EXISTS idx_transactions_installment_group_id ON transactions(installment_group_id);
   CREATE INDEX IF NOT EXISTS idx_transactions_recurrence_group_id ON transactions(recurrence_group_id);
+  CREATE INDEX IF NOT EXISTS idx_transactions_user_external_id ON transactions(user_id, external_id);
 `);
 
 const STARTER_CATEGORIES = [
