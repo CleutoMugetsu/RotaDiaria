@@ -177,6 +177,23 @@ db.exec(`
     UNIQUE(user_id, category_id, month)
   );
 
+  CREATE TABLE IF NOT EXISTS future_purchases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    estimated_price REAL NOT NULL DEFAULT 0 CHECK(estimated_price >= 0),
+    url TEXT,
+    image_url TEXT,
+    category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+    priority TEXT NOT NULL DEFAULT 'medium' CHECK(priority IN ('low', 'medium', 'high')),
+    status TEXT NOT NULL DEFAULT 'planned' CHECK(status IN ('planned', 'purchased')),
+    purchased_at TEXT,
+    transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
   CREATE TABLE IF NOT EXISTS transactions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -332,6 +349,8 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_card_invoices_card_period ON card_invoices(credit_card_id, period);
   CREATE INDEX IF NOT EXISTS idx_budgets_user_id ON budgets(user_id);
   CREATE INDEX IF NOT EXISTS idx_budgets_user_month ON budgets(user_id, month);
+  CREATE INDEX IF NOT EXISTS idx_future_purchases_user_id ON future_purchases(user_id);
+  CREATE INDEX IF NOT EXISTS idx_future_purchases_user_status ON future_purchases(user_id, status);
   CREATE INDEX IF NOT EXISTS idx_transactions_user_id ON transactions(user_id);
   CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(date);
   CREATE INDEX IF NOT EXISTS idx_transactions_account_id ON transactions(account_id);

@@ -17,11 +17,14 @@ const router = express.Router();
 router.get('/export', (req, res) => {
   const uid = req.userId;
   const payload = {
-    version: 5,
+    version: 6,
     exported_at: new Date().toISOString(),
     data: {
       categories: db.prepare('SELECT * FROM categories WHERE user_id = ? ORDER BY id ASC').all(uid),
       budgets: db.prepare('SELECT * FROM budgets WHERE user_id = ? ORDER BY id ASC').all(uid),
+      future_purchases: db
+        .prepare('SELECT * FROM future_purchases WHERE user_id = ? ORDER BY id ASC')
+        .all(uid),
       tasks: db.prepare('SELECT * FROM tasks WHERE user_id = ? ORDER BY id ASC').all(uid),
       task_comments: db
         .prepare('SELECT * FROM task_comments WHERE user_id = ? ORDER BY id ASC')
@@ -125,6 +128,7 @@ router.post('/import', (req, res) => {
   const creditCards = Array.isArray(data.credit_cards) ? data.credit_cards : [];
   const cardInvoices = Array.isArray(data.card_invoices) ? data.card_invoices : [];
   const budgets = Array.isArray(data.budgets) ? data.budgets : [];
+  const futurePurchases = Array.isArray(data.future_purchases) ? data.future_purchases : [];
   const transactions = Array.isArray(data.transactions) ? data.transactions : [];
 
   const restore = db.transaction(() => {
@@ -132,6 +136,7 @@ router.post('/import', (req, res) => {
     removeUserAttachmentDir(uid);
 
     // Delete strictly this user's data
+    db.prepare('DELETE FROM future_purchases WHERE user_id = ?').run(uid);
     db.prepare('DELETE FROM transactions WHERE user_id = ?').run(uid);
     db.prepare('DELETE FROM card_invoices WHERE user_id = ?').run(uid);
     db.prepare('DELETE FROM budgets WHERE user_id = ?').run(uid);
@@ -149,6 +154,7 @@ router.post('/import', (req, res) => {
     const accountIdMap = new Map();
     const cardIdMap = new Map();
     const invoiceIdMap = new Map();
+    const transactionIdMap = new Map();
 
     const insertCategory = db.prepare(`
       INSERT OR IGNORE INTO categories (user_id, name, color, icon, type, created_at)
@@ -302,7 +308,7 @@ router.post('/import', (req, res) => {
     for (const tr of transactions) {
       const txType = ['income', 'expense', 'transfer'].includes(tr.type) ? tr.type : 'expense';
       const txCond = ['spot', 'installment', 'recurring'].includes(tr.condition) ? tr.condition : 'spot';
-      insertTransaction.run(
+      const rTx = insertTransaction.run(
         uid,
         tr.description,
         Number(tr.amount) || 0,
@@ -328,6 +334,7 @@ router.post('/import', (req, res) => {
         tr.created_at || null,
         tr.updated_at || null
       );
+      if (tr.id !== undefined) transactionIdMap.set(tr.id, Number(rTx.lastInsertRowid));
     }
 
     const insertBudget = db.prepare(`
@@ -344,6 +351,34 @@ router.post('/import', (req, res) => {
         Math.max(0, Number(b.amount) || 0),
         b.created_at || null,
         b.updated_at || null
+      );
+    }
+
+    const insertFuturePurchase = db.prepare(`
+      INSERT INTO future_purchases (
+        user_id, title, description, estimated_price, url, image_url,
+        category_id, priority, status, purchased_at, transaction_id,
+        created_at, updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), COALESCE(?, datetime('now')))
+    `);
+    for (const fp of futurePurchases) {
+      const prio = ['low', 'medium', 'high'].includes(fp.priority) ? fp.priority : 'medium';
+      const st = ['planned', 'purchased'].includes(fp.status) ? fp.status : 'planned';
+      insertFuturePurchase.run(
+        uid,
+        fp.title,
+        fp.description || '',
+        Math.max(0, Number(fp.estimated_price) || 0),
+        fp.url || null,
+        fp.image_url || null,
+        fp.category_id ? (categoryIdMap.get(fp.category_id) || null) : null,
+        prio,
+        st,
+        fp.purchased_at || null,
+        fp.transaction_id ? (transactionIdMap.get(fp.transaction_id) || null) : null,
+        fp.created_at || null,
+        fp.updated_at || null
       );
     }
 
@@ -375,6 +410,7 @@ router.post('/import', (req, res) => {
       credit_cards: db.prepare('SELECT COUNT(*) AS count FROM credit_cards WHERE user_id = ?').get(uid).count,
       card_invoices: db.prepare('SELECT COUNT(*) AS count FROM card_invoices WHERE user_id = ?').get(uid).count,
       budgets: db.prepare('SELECT COUNT(*) AS count FROM budgets WHERE user_id = ?').get(uid).count,
+      future_purchases: db.prepare('SELECT COUNT(*) AS count FROM future_purchases WHERE user_id = ?').get(uid).count,
       transactions: db.prepare('SELECT COUNT(*) AS count FROM transactions WHERE user_id = ?').get(uid).count,
     },
   });

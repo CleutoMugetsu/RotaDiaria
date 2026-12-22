@@ -22,6 +22,8 @@ const transactionsRouter = require('./routes/transactions');
 const budgetsRouter = require('./routes/budgets');
 const financeAnalyticsRouter = require('./routes/financeAnalytics');
 const ofxImportRouter = require('./routes/ofxImport');
+const futurePurchasesRouter = require('./routes/futurePurchases');
+const changelogRouter = require('./routes/changelog');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -60,6 +62,8 @@ app.use('/api/transactions', requireAuth, transactionsRouter);
 app.use('/api/budgets', requireAuth, budgetsRouter);
 app.use('/api/finance/ofx', requireAuth, ofxImportRouter);
 app.use('/api/finance', requireAuth, financeAnalyticsRouter);
+app.use('/api/future-purchases', requireAuth, futurePurchasesRouter);
+app.use('/api/changelog', requireAuth, changelogRouter);
 
 app.use('/api/*', (_req, res) => {
   res.status(404).json({ error: 'Endpoint da API não encontrado.' });

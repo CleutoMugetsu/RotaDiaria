@@ -12,6 +12,7 @@ router.get('/', (req, res) => {
       routines: [],
       transactions: [],
       categories: [],
+      future_purchases: [],
       total: 0,
     });
   }
@@ -113,7 +114,39 @@ router.get('/', (req, res) => {
     `)
     .all(uid, pattern, limit);
 
-  const total = tasks.length + routines.length + transactions.length + categories.length;
+  const future_purchases = db
+    .prepare(`
+      SELECT
+        fp.id,
+        fp.title,
+        fp.description,
+        fp.estimated_price,
+        fp.priority,
+        fp.status,
+        fp.url,
+        c.name AS category_name,
+        c.color AS category_color
+      FROM future_purchases fp
+      LEFT JOIN categories c ON c.id = fp.category_id AND c.user_id = fp.user_id
+      WHERE fp.user_id = ?
+        AND (
+          fp.title LIKE ? COLLATE NOCASE
+          OR fp.description LIKE ? COLLATE NOCASE
+          OR c.name LIKE ? COLLATE NOCASE
+        )
+      ORDER BY
+        CASE WHEN fp.status = 'planned' THEN 0 ELSE 1 END ASC,
+        fp.id DESC
+      LIMIT ?
+    `)
+    .all(uid, pattern, pattern, pattern, limit);
+
+  const total =
+    tasks.length +
+    routines.length +
+    transactions.length +
+    categories.length +
+    future_purchases.length;
 
   return res.json({
     query: rawQuery,
@@ -121,6 +154,7 @@ router.get('/', (req, res) => {
     routines,
     transactions,
     categories,
+    future_purchases,
     total,
   });
 });
