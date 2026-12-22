@@ -237,3 +237,40 @@ export function isOverdue(dueDate, status) {
 export function isPaymentCategoryOrType(category, type) {
   return category === 'Pagamentos' || type === 'payment';
 }
+
+export function buildInvoiceDueDate(period, dueDay) {
+  if (!period || !/^\d{4}-\d{2}$/.test(String(period))) return null;
+  const [y, m] = String(period).split('-').map(Number);
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const desired = Number.parseInt(dueDay, 10);
+  if (Number.isNaN(desired) || desired < 1) return null;
+  const clamped = Math.min(desired, daysInMonth);
+  return `${y}-${String(m).padStart(2, '0')}-${String(clamped).padStart(2, '0')}`;
+}
+
+export function formatRelativeFinancialDate(isoDate, context = 'due') {
+  if (!isoDate) return null;
+  const datePart = String(isoDate).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart)) return formatDate(isoDate);
+
+  const [ty, tm, td] = getLocalDateString().split('-').map(Number);
+  const [y, m, d] = datePart.split('-').map(Number);
+  const todayUtc = Date.UTC(ty, tm - 1, td);
+  const targetUtc = Date.UTC(y, m - 1, d);
+  const diffDays = Math.round((targetUtc - todayUtc) / 86400000);
+
+  if (context === 'due') {
+    if (diffDays === 0) return 'Vence hoje';
+    if (diffDays === 1) return 'Vence amanhã';
+    if (diffDays === -1) return 'Venceu ontem';
+    if (diffDays < -1 && diffDays >= -30) return `Venceu há ${Math.abs(diffDays)} dias`;
+    if (diffDays > 1 && diffDays <= 14) return `Vence em ${diffDays} dias`;
+    return `Vence em ${formatDate(datePart)}`;
+  }
+
+  const label = context === 'received' ? 'Recebido' : 'Pago';
+  if (diffDays === 0) return `${label} hoje`;
+  if (diffDays === -1) return `${label} ontem`;
+  if (diffDays < -1 && diffDays >= -7) return `${label} há ${Math.abs(diffDays)} dias`;
+  return `${label} em ${formatDate(datePart)}`;
+}

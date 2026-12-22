@@ -17,18 +17,24 @@ import {
   Search,
   AlertCircle,
   Ticket,
+  Receipt,
+  EyeOff,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { usePrivacy } from '../context/PrivacyContext';
+import CardInvoiceModal from '../components/CardInvoiceModal';
 import {
   ACCOUNT_TYPES,
   ACCOUNT_TYPE_LABELS,
   CATEGORY_COLOR_SWATCHES,
-  formatCurrency,
+  buildInvoiceDueDate,
   formatDate,
   formatMonthLabel,
+  formatRelativeFinancialDate,
   getCategoryIcon,
   getCurrentMonthString,
   getLocalDateString,
+  isOverdue,
   shiftMonth,
 } from '../lib/constants';
 
@@ -40,6 +46,7 @@ export default function FinancePage({
   onFinanceChanged,
   onNavigateTickets,
 }) {
+  const { maskCurrency } = usePrivacy();
   const [month, setMonth] = useState(getCurrentMonthString());
   const [summary, setSummary] = useState(null);
   const [cardsForMonth, setCardsForMonth] = useState([]);
@@ -57,6 +64,7 @@ export default function FinancePage({
   const [txModal, setTxModal] = useState({ open: false, item: null });
   const [accountModal, setAccountModal] = useState({ open: false, item: null });
   const [cardModal, setCardModal] = useState({ open: false, item: null });
+  const [invoiceModalCard, setInvoiceModalCard] = useState(null);
 
   const financeCategories = useMemo(
     () => categories.filter((c) => c.type === 'finance' || c.type === 'both'),
@@ -172,10 +180,10 @@ export default function FinancePage({
             <TrendingUp className="h-5 w-5 text-emerald-500" />
           </div>
           <p className="mt-2 text-2xl font-bold text-emerald-600 dark:text-emerald-400">
-            {formatCurrency(summary?.income_total || 0)}
+            {maskCurrency(summary?.income_total || 0)}
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Recebido: {formatCurrency(summary?.income_paid || 0)}
+            Recebido: {maskCurrency(summary?.income_paid || 0)}
           </p>
         </div>
 
@@ -187,10 +195,10 @@ export default function FinancePage({
             <TrendingDown className="h-5 w-5 text-red-500" />
           </div>
           <p className="mt-2 text-2xl font-bold text-red-600 dark:text-red-400">
-            {formatCurrency(summary?.expense_total || 0)}
+            {maskCurrency(summary?.expense_total || 0)}
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Pago: {formatCurrency(summary?.expense_paid || 0)}
+            Pago: {maskCurrency(summary?.expense_paid || 0)}
           </p>
         </div>
 
@@ -208,10 +216,10 @@ export default function FinancePage({
                 : 'text-red-600 dark:text-red-400'
             }`}
           >
-            {formatCurrency(summary?.projected_balance || 0)}
+            {maskCurrency(summary?.projected_balance || 0)}
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Realizado: {formatCurrency(summary?.month_balance || 0)}
+            Realizado: {maskCurrency(summary?.month_balance || 0)}
           </p>
         </div>
 
@@ -229,7 +237,7 @@ export default function FinancePage({
                 : 'text-red-600 dark:text-red-400'
             }`}
           >
-            {formatCurrency(summary?.accounts_total_balance || 0)}
+            {maskCurrency(summary?.accounts_total_balance || 0)}
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             {accounts.length} conta(s) ativa(s)
@@ -270,7 +278,18 @@ export default function FinancePage({
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold">{acc.name}</p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="truncate text-sm font-semibold">{acc.name}</p>
+                        {acc.exclude_from_balance && (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-full bg-slate-200/80 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-400"
+                            title="Esta conta não entra no Saldo Geral"
+                          >
+                            <EyeOff className="h-2.5 w-2.5" />
+                            Fora do saldo
+                          </span>
+                        )}
+                      </div>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
                         {ACCOUNT_TYPE_LABELS[acc.type] || acc.type}
                       </p>
@@ -291,7 +310,7 @@ export default function FinancePage({
                         : 'text-red-600 dark:text-red-400'
                     }`}
                   >
-                    {formatCurrency(acc.current_balance)}
+                    {maskCurrency(acc.current_balance)}
                   </p>
                 </div>
               ))}
@@ -327,17 +346,33 @@ export default function FinancePage({
                   card.limit_amount > 0
                     ? Math.min(100, Math.round((card.used_limit / card.limit_amount) * 100))
                     : 0;
+                const isPaid = card.invoice_status === 'paid';
+                const dueDate = buildInvoiceDueDate(month, card.due_day);
+                const relDate = isPaid
+                  ? formatRelativeFinancialDate(card.paid_at, 'paid')
+                  : formatRelativeFinancialDate(dueDate, 'due');
                 return (
                   <div
                     key={card.id}
-                    className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950/60"
+                    className="flex flex-col rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950/60"
                     style={{ borderLeftWidth: '4px', borderLeftColor: card.color }}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold">{card.name}</p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="truncate text-sm font-semibold">{card.name}</p>
+                          <span
+                            className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold uppercase ${
+                              isPaid
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                            }`}
+                          >
+                            {isPaid ? 'Paga' : 'Aberta'}
+                          </span>
+                        </div>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Fecha dia {card.closing_day} • Vence dia {card.due_day}
+                          {relDate || `Fecha ${card.closing_day} • Vence ${card.due_day}`}
                         </p>
                       </div>
                       <button
@@ -353,7 +388,7 @@ export default function FinancePage({
                     <div className="mt-2.5 flex items-baseline justify-between text-xs">
                       <span className="text-slate-500 dark:text-slate-400">Fatura atual</span>
                       <span className="font-bold text-purple-600 dark:text-purple-400">
-                        {formatCurrency(card.current_invoice)}
+                        {maskCurrency(card.current_invoice)}
                       </span>
                     </div>
 
@@ -368,9 +403,18 @@ export default function FinancePage({
                     </div>
 
                     <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                      <span>Disponível: {formatCurrency(card.available_limit)}</span>
-                      <span>{usedPct}%</span>
+                      <span>Disp.: {maskCurrency(card.available_limit)}</span>
+                      <span>{usedPct}% usado</span>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setInvoiceModalCard(card)}
+                      className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-indigo-500 dark:hover:text-indigo-300"
+                    >
+                      <Receipt className="h-3.5 w-3.5" />
+                      {isPaid ? 'Ver Fatura' : card.current_invoice > 0 ? 'Ver / Pagar Fatura' : 'Ver Fatura'}
+                    </button>
                   </div>
                 );
               })}
@@ -468,6 +512,11 @@ export default function FinancePage({
                   {items.map((tx) => {
                     const isIncome = tx.type === 'income';
                     const isPaid = tx.status === 'paid';
+                    const overdue = !isPaid && isOverdue(tx.date, 'open');
+                    const relDate = formatRelativeFinancialDate(
+                      tx.date,
+                      isPaid ? (isIncome ? 'received' : 'paid') : 'due'
+                    );
                     const CatIcon = getCategoryIcon(tx.category_icon);
                     return (
                       <div
@@ -494,6 +543,12 @@ export default function FinancePage({
                               >
                                 {tx.description}
                               </p>
+                              {tx.is_invoice_payment && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-purple-500/15 px-2 py-0.5 text-[10px] font-semibold text-purple-600 dark:text-purple-300">
+                                  <Receipt className="h-3 w-3" />
+                                  Fatura
+                                </span>
+                              )}
                               {tx.task_id && (
                                 <button
                                   type="button"
@@ -509,7 +564,11 @@ export default function FinancePage({
                               )}
                             </div>
                             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                              {tx.category_name || 'Sem categoria'}
+                              <span className={overdue ? 'font-semibold text-red-600 dark:text-red-400' : ''}>
+                                {relDate}
+                              </span>
+                              {' • '}
+                              {tx.category_name || (tx.is_invoice_payment ? 'Pagamento de fatura' : 'Sem categoria')}
                               {tx.account_name ? ` • Conta: ${tx.account_name}` : ''}
                               {tx.credit_card_name ? ` • Cartão: ${tx.credit_card_name}` : ''}
                             </p>
@@ -524,8 +583,7 @@ export default function FinancePage({
                                 : 'text-red-600 dark:text-red-400'
                             }`}
                           >
-                            {isIncome ? '+' : '-'}
-                            {formatCurrency(tx.amount)}
+                            {maskCurrency(tx.amount, { signed: true, isIncome })}
                           </span>
 
                           <button
@@ -598,6 +656,19 @@ export default function FinancePage({
           onClose={() => setCardModal({ open: false, item: null })}
           onSaved={async () => {
             setCardModal({ open: false, item: null });
+            await load();
+            onFinanceChanged?.();
+          }}
+        />
+      )}
+
+      {invoiceModalCard && (
+        <CardInvoiceModal
+          card={invoiceModalCard}
+          period={month}
+          accounts={accounts}
+          onClose={() => setInvoiceModalCard(null)}
+          onChanged={async () => {
             await load();
             onFinanceChanged?.();
           }}
@@ -821,6 +892,7 @@ function AccountModal({ item, onClose, onSaved }) {
     type: item?.type || 'checking',
     initial_balance: item?.initial_balance !== undefined ? String(item.initial_balance) : '0',
     color: item?.color || '#3b82f6',
+    exclude_from_balance: Boolean(item?.exclude_from_balance),
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -838,6 +910,7 @@ function AccountModal({ item, onClose, onSaved }) {
         type: form.type,
         initial_balance: Number(form.initial_balance) || 0,
         color: form.color,
+        exclude_from_balance: Boolean(form.exclude_from_balance),
       };
       if (isEdit) await api.updateAccount(item.id, payload);
       else await api.createAccount(payload);
@@ -905,6 +978,24 @@ function AccountModal({ item, onClose, onSaved }) {
             />
           ))}
         </div>
+        <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+          <input
+            type="checkbox"
+            checked={form.exclude_from_balance}
+            onChange={(e) =>
+              setForm((p) => ({ ...p, exclude_from_balance: e.target.checked }))
+            }
+            className="mt-0.5 h-4 w-4 rounded border-slate-400 text-indigo-600 focus:ring-indigo-500"
+          />
+          <span>
+            <span className="block text-xs font-semibold text-slate-800 dark:text-slate-100">
+              Excluir do saldo geral
+            </span>
+            <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+              Ideal para reserva de emergência ou investimentos que não devem somar no saldo corrente.
+            </span>
+          </span>
+        </label>
         <div className="flex items-center justify-between pt-2">
           <div>
             {isEdit && (
@@ -1048,6 +1139,24 @@ function CreditCardModal({ item, onClose, onSaved }) {
             />
           ))}
         </div>
+        <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+          <input
+            type="checkbox"
+            checked={form.exclude_from_balance}
+            onChange={(e) =>
+              setForm((p) => ({ ...p, exclude_from_balance: e.target.checked }))
+            }
+            className="mt-0.5 h-4 w-4 rounded border-slate-400 text-indigo-600 focus:ring-indigo-500"
+          />
+          <span>
+            <span className="block text-xs font-semibold text-slate-800 dark:text-slate-100">
+              Excluir do saldo geral
+            </span>
+            <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+              Ideal para reserva de emergência ou investimentos que não devem somar no saldo corrente.
+            </span>
+          </span>
+        </label>
         <div className="flex items-center justify-between pt-2">
           <div>
             {isEdit && (

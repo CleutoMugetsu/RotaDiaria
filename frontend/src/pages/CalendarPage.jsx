@@ -7,8 +7,8 @@ import {
   Wallet,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { usePrivacy } from '../context/PrivacyContext';
 import {
-  formatCurrency,
   formatDate,
   formatMonthLabel,
   getCategoryMeta,
@@ -28,6 +28,7 @@ export default function CalendarPage({
   onNewRecord,
   onDataChanged,
 }) {
+  const { maskCurrency } = usePrivacy();
   const [month, setMonth] = useState(getCurrentMonthString());
   const [selectedDate, setSelectedDate] = useState(getLocalDateString());
   const [tasks, setTasks] = useState([]);
@@ -253,7 +254,7 @@ export default function CalendarPage({
                             tx.status === 'paid' ? 'opacity-50 line-through' : ''
                           }`}
                           style={{ backgroundColor: `${color}22`, color }}
-                          title={`${tx.description} (${formatCurrency(tx.amount)})`}
+                          title={`${tx.description} (${maskCurrency(tx.amount)})`}
                         >
                           $ {tx.description}
                         </div>
@@ -346,8 +347,7 @@ export default function CalendarPage({
                               : 'text-red-600 dark:text-red-400'
                           }`}
                         >
-                          {tx.type === 'income' ? '+ ' : '- '}
-                          {formatCurrency(tx.amount)}
+                          {maskCurrency(tx.amount, { signed: true, isIncome: tx.type === 'income' })}
                         </span>
                       </div>
                       <div className="flex items-center justify-between">
@@ -404,7 +404,7 @@ export default function CalendarPage({
                       <div className="flex items-center justify-between pt-1">
                         <span className="text-xs font-semibold text-amber-600 dark:text-amber-400">
                           {item.amount !== null && item.amount !== undefined
-                            ? formatCurrency(item.amount)
+                            ? maskCurrency(item.amount)
                             : 'Valor não informado'}
                         </span>
                         <button

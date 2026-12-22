@@ -12,9 +12,10 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { usePrivacy } from '../context/PrivacyContext';
 import {
-  formatCurrency,
   formatDate,
+  formatRelativeFinancialDate,
   getCurrentMonthString,
   getLocalDateString,
   isOverdue,
@@ -29,6 +30,7 @@ export default function DashboardPage({
   onNewRecord,
   onDataChanged,
 }) {
+  const { maskCurrency } = usePrivacy();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -132,7 +134,7 @@ export default function DashboardPage({
             <TrendingUp className="h-4 w-4 shrink-0 text-emerald-500" />
           </div>
           <p className="mt-2 text-lg font-bold text-emerald-600 dark:text-emerald-400 sm:text-xl">
-            {loading ? '—' : formatCurrency(finance.monthlyIncome)}
+            {loading ? '—' : maskCurrency(finance.monthlyIncome)}
           </p>
         </button>
 
@@ -148,7 +150,7 @@ export default function DashboardPage({
             <TrendingDown className="h-4 w-4 shrink-0 text-red-500" />
           </div>
           <p className="mt-2 text-lg font-bold text-red-600 dark:text-red-400 sm:text-xl">
-            {loading ? '—' : formatCurrency(finance.monthlyExpense)}
+            {loading ? '—' : maskCurrency(finance.monthlyExpense)}
           </p>
         </button>
 
@@ -164,7 +166,7 @@ export default function DashboardPage({
             <Wallet className="h-4 w-4 shrink-0 text-amber-500" />
           </div>
           <p className="mt-2 text-lg font-bold sm:text-xl">
-            {loading ? '—' : formatCurrency(finance.totalAccountsBalance)}
+            {loading ? '—' : maskCurrency(finance.totalAccountsBalance)}
           </p>
         </button>
 
@@ -321,7 +323,10 @@ export default function DashboardPage({
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium">{tx.description}</p>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {formatDate(tx.date)} •{' '}
+                        <span className={isOverdue(tx.date, 'open') ? 'font-medium text-red-600 dark:text-red-400' : ''}>
+                          {formatRelativeFinancialDate(tx.date, 'due')}
+                        </span>{' '}
+                        •{' '}
                         <span
                           className={
                             tx.type === 'income'
@@ -329,7 +334,7 @@ export default function DashboardPage({
                               : 'font-medium text-red-600 dark:text-red-400'
                           }
                         >
-                          {formatCurrency(tx.amount)}
+                          {maskCurrency(tx.amount)}
                         </span>
                       </p>
                     </div>

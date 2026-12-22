@@ -15,7 +15,10 @@ import {
   Database,
   LogOut,
   Settings,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
+import { usePrivacy } from '../context/PrivacyContext';
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -38,6 +41,7 @@ export default function Layout({
   children,
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const { privacyMode, togglePrivacyMode } = usePrivacy();
 
   const isAdmin = user?.role === 'admin';
   const navItems = isAdmin
@@ -139,6 +143,19 @@ export default function Layout({
 
           <button
             type="button"
+            onClick={togglePrivacyMode}
+            className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2 text-sm font-medium transition ${
+              privacyMode
+                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
+            }`}
+          >
+            {privacyMode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            <span>{privacyMode ? 'Mostrar valores' : 'Ocultar valores'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onToggleDarkMode}
             className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
           >
@@ -192,14 +209,29 @@ export default function Layout({
             </button>
             <span className="text-sm font-semibold">{currentNav.label}</span>
           </div>
-          <button
-            type="button"
-            onClick={onNewRecord}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Novo
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={togglePrivacyMode}
+              className={`rounded-lg p-1.5 transition ${
+                privacyMode
+                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                  : 'text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+              aria-label={privacyMode ? 'Mostrar valores' : 'Ocultar valores'}
+              title={privacyMode ? 'Mostrar valores' : 'Ocultar valores'}
+            >
+              {privacyMode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={onNewRecord}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Novo
+            </button>
+          </div>
         </header>
 
         <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6 lg:p-8">{children}</main>

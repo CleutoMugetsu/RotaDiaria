@@ -137,6 +137,11 @@ export const api = {
   createCreditCard: (payload) => request('/credit-cards', { method: 'POST', body: payload }),
   updateCreditCard: (id, payload) => request(`/credit-cards/${id}`, { method: 'PUT', body: payload }),
   deleteCreditCard: (id) => request(`/credit-cards/${id}`, { method: 'DELETE' }),
+  getCardInvoice: (cardId, period) => request(`/credit-cards/${cardId}/invoices/${period}`),
+  payCardInvoice: (cardId, period, payload) =>
+    request(`/credit-cards/${cardId}/invoices/${period}/pay`, { method: 'POST', body: payload }),
+  reopenCardInvoice: (cardId, period) =>
+    request(`/credit-cards/${cardId}/invoices/${period}/reopen`, { method: 'POST' }),
 
   // Finance: Transactions
   getTransactions: (params) => request(`/transactions${buildQuery(params)}`),

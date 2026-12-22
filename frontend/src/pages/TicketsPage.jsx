@@ -11,10 +11,10 @@ import {
   MessageSquare,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { usePrivacy } from '../context/PrivacyContext';
 import {
   PRIORITY_LIST,
   STATUS_LIST,
-  formatCurrency,
   formatDate,
   isOverdue,
 } from '../lib/constants';
@@ -29,6 +29,7 @@ export default function TicketsPage({
   onNewRecord,
   onDataChanged,
 }) {
+  const { maskCurrency } = usePrivacy();
   const [tasks, setTasks] = useState([]);
   const [viewMode, setViewMode] = useState('kanban'); // 'list' | 'kanban'
   const [loading, setLoading] = useState(true);
@@ -324,7 +325,7 @@ export default function TicketsPage({
                             </div>
                             {task.amount !== null && task.amount !== undefined && (
                               <p className="text-xs text-amber-600 dark:text-amber-400">
-                                {formatCurrency(task.amount)}
+                                {maskCurrency(task.amount)}
                               </p>
                             )}
                           </td>
@@ -447,7 +448,7 @@ export default function TicketsPage({
                             />
                             {task.amount !== null && task.amount !== undefined && (
                               <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                                {formatCurrency(task.amount)}
+                                {maskCurrency(task.amount)}
                               </span>
                             )}
                           </div>
