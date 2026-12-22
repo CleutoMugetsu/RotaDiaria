@@ -1,0 +1,207 @@
+import {
+  Home,
+  Briefcase,
+  Sparkles,
+  CalendarHeart,
+  Wallet,
+  Tag,
+  Heart,
+  Car,
+  BookOpen,
+  Dumbbell,
+  ShoppingCart,
+  Wrench,
+} from 'lucide-react';
+
+export const PRIORITIES = {
+  1: {
+    value: 1,
+    label: 'Muito Baixa',
+    short: 'M. Baixa',
+    dot: 'bg-slate-400',
+    badge: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+  },
+  2: {
+    value: 2,
+    label: 'Baixa',
+    short: 'Baixa',
+    dot: 'bg-sky-500',
+    badge: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800/70',
+  },
+  3: {
+    value: 3,
+    label: 'Média',
+    short: 'Média',
+    dot: 'bg-amber-500',
+    badge: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/70',
+  },
+  4: {
+    value: 4,
+    label: 'Alta',
+    short: 'Alta',
+    dot: 'bg-orange-500',
+    badge: 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-950/60 dark:text-orange-300 dark:border-orange-800/70',
+  },
+  5: {
+    value: 5,
+    label: 'Urgente',
+    short: 'Urgente',
+    dot: 'bg-red-500',
+    badge: 'bg-red-50 text-red-700 border-red-200 dark:bg-red-950/70 dark:text-red-300 dark:border-red-800/80',
+  },
+};
+
+export const PRIORITY_LIST = [5, 4, 3, 2, 1].map((v) => PRIORITIES[v]);
+
+export const STATUSES = {
+  open: {
+    value: 'open',
+    label: 'Aberto',
+    badge: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800/70',
+    columnAccent: 'border-t-blue-500',
+  },
+  in_progress: {
+    value: 'in_progress',
+    label: 'Em Andamento',
+    badge: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800/70',
+    columnAccent: 'border-t-indigo-500',
+  },
+  waiting: {
+    value: 'waiting',
+    label: 'Aguardando',
+    badge: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/70',
+    columnAccent: 'border-t-amber-500',
+  },
+  done: {
+    value: 'done',
+    label: 'Concluído',
+    badge: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/70',
+    columnAccent: 'border-t-emerald-500',
+  },
+};
+
+export const STATUS_LIST = [
+  STATUSES.open,
+  STATUSES.in_progress,
+  STATUSES.waiting,
+  STATUSES.done,
+];
+
+export const TASK_TYPES = {
+  ticket: { value: 'ticket', label: 'Chamado' },
+  event: { value: 'event', label: 'Data Importante' },
+  payment: { value: 'payment', label: 'Pagamento' },
+};
+
+export const TIMES_OF_DAY = [
+  { value: 'manhã', label: 'Manhã', range: '05h – 12h' },
+  { value: 'tarde', label: 'Tarde', range: '12h – 18h' },
+  { value: 'noite', label: 'Noite', range: '18h – 00h' },
+  { value: 'qualquer', label: 'Qualquer horário', range: 'Flexível' },
+];
+
+export const TIME_LABEL_MAP = Object.fromEntries(TIMES_OF_DAY.map((t) => [t.value, t.label]));
+
+export const ICON_MAP = {
+  Home,
+  Briefcase,
+  Sparkles,
+  CalendarHeart,
+  Wallet,
+  Tag,
+  Heart,
+  Car,
+  BookOpen,
+  Dumbbell,
+  ShoppingCart,
+  Wrench,
+};
+
+export const AVAILABLE_ICON_NAMES = Object.keys(ICON_MAP);
+
+export const CATEGORY_COLOR_SWATCHES = [
+  '#10b981',
+  '#3b82f6',
+  '#06b6d4',
+  '#a855f7',
+  '#f59e0b',
+  '#ef4444',
+  '#ec4899',
+  '#6366f1',
+  '#84cc16',
+  '#64748b',
+];
+
+export function getCategoryIcon(iconName) {
+  return ICON_MAP[iconName] || Tag;
+}
+
+export function getCategoryMeta(categories, name) {
+  return (
+    categories.find((c) => c.name === name) || {
+      name: name || 'Geral',
+      color: '#64748b',
+      icon: 'Tag',
+    }
+  );
+}
+
+export function getLocalDateString(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function getCurrentMonthString(date = new Date()) {
+  return getLocalDateString(date).slice(0, 7);
+}
+
+export function formatCurrency(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 'R$ 0,00';
+  return new Intl.NumberFormat('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+  }).format(num);
+}
+
+export function formatDate(iso) {
+  if (!iso) return 'Sem prazo';
+  const datePart = String(iso).slice(0, 10);
+  const parts = datePart.split('-');
+  if (parts.length !== 3) return iso;
+  const [y, m, d] = parts;
+  return `${d}/${m}/${y}`;
+}
+
+export function formatShortDate(iso) {
+  if (!iso) return '—';
+  const datePart = String(iso).slice(0, 10);
+  const parts = datePart.split('-');
+  if (parts.length !== 3) return iso;
+  return `${parts[2]}/${parts[1]}`;
+}
+
+export function formatMonthLabel(monthStr) {
+  const [year, month] = monthStr.split('-').map(Number);
+  const dt = new Date(year, month - 1, 1);
+  const label = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' }).format(dt);
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+export function shiftMonth(monthStr, delta) {
+  const [year, month] = monthStr.split('-').map(Number);
+  const dt = new Date(year, month - 1 + delta, 1);
+  return getCurrentMonthString(dt);
+}
+
+export function isOverdue(dueDate, status) {
+  if (!dueDate || status === 'done') return false;
+  const datePart = String(dueDate).slice(0, 10);
+  return datePart < getLocalDateString();
+}
+
+export function isPaymentCategoryOrType(category, type) {
+  return category === 'Pagamentos' || type === 'payment';
+}
