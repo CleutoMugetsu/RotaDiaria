@@ -26,6 +26,7 @@ import { usePrivacy } from '../context/PrivacyContext';
 import CategoriesPage from './CategoriesPage';
 import {
   ApiTokensForm,
+  ClearTransactionsDangerCard,
   GoogleOAuthSection,
   IntegrationsConfigForms,
   PasskeysForm,
@@ -289,40 +290,44 @@ export default function SettingsPage({
 
         {/* Backup & Restauração */}
         {effectiveTab === 'backup' && (
-          <Card className="mt-4 p-6">
-            <div className="space-y-4">
-              <div>
-                <h2 className="mb-1 text-xl font-semibold">Backup &amp; Restauração</h2>
-                <p className="text-sm text-slate-500 dark:text-slate-400">
-                  Exporte seus dados em JSON (v6), baixe o banco SQLite completo ou restaure um
-                  backup{isAdmin ? '. Como admin, você também gerencia snapshots automáticos.' : '.'}
-                </p>
+          <div className="mt-4 space-y-6">
+            <Card className="p-6">
+              <div className="space-y-4">
+                <div>
+                  <h2 className="mb-1 text-xl font-semibold">Backup &amp; Restauração</h2>
+                  <p className="text-sm text-slate-500 dark:text-slate-400">
+                    Exporte seus dados em JSON (v6), baixe o banco SQLite completo ou restaure um
+                    backup{isAdmin ? '. Como admin, você também gerencia snapshots automáticos.' : '.'}
+                  </p>
+                </div>
+                <Separator />
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <a
+                    href={api.getBackupExportUrl()}
+                    download
+                    className="inline-flex h-9 items-center gap-2 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white transition hover:bg-indigo-500"
+                  >
+                    <FileJson className="h-4 w-4" />
+                    Baixar Backup (.json)
+                  </a>
+                  <a
+                    href={api.getBackupSqliteUrl()}
+                    download
+                    className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <Download className="h-4 w-4" />
+                    Baixar SQLite (.sqlite)
+                  </a>
+                  <Button variant="outline" onClick={onOpenBackup}>
+                    <Database className="h-4 w-4" />
+                    {isAdmin ? 'Abrir Central / Snapshots' : 'Restaurar de arquivo JSON'}
+                  </Button>
+                </div>
               </div>
-              <Separator />
-              <div className="flex flex-wrap items-center gap-2.5">
-                <a
-                  href={api.getBackupExportUrl()}
-                  download
-                  className="inline-flex h-9 items-center gap-2 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white transition hover:bg-indigo-500"
-                >
-                  <FileJson className="h-4 w-4" />
-                  Baixar Backup (.json)
-                </a>
-                <a
-                  href={api.getBackupSqliteUrl()}
-                  download
-                  className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  <Download className="h-4 w-4" />
-                  Baixar SQLite (.sqlite)
-                </a>
-                <Button variant="outline" onClick={onOpenBackup}>
-                  <Database className="h-4 w-4" />
-                  {isAdmin ? 'Abrir Central / Snapshots' : 'Restaurar de arquivo JSON'}
-                </Button>
-              </div>
-            </div>
-          </Card>
+            </Card>
+
+            <ClearTransactionsDangerCard onCleared={onCategoriesChanged} />
+          </div>
         )}
 
         {/* Contas / Usuários (Admin) */}

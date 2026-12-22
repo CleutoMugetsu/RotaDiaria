@@ -318,6 +318,12 @@ export const api = {
     }),
   deleteTransaction: (id, scope = 'single') =>
     request(`/transactions/${id}${buildQuery({ scope })}`, { method: 'DELETE' }),
+  clearTransactions: (payload) =>
+    request('/transactions/clear', {
+      method: 'DELETE',
+      body: payload,
+      ignoreUnauthorized: true,
+    }),
   batchUpdateTransactionStatus: (ids, status) =>
     request('/transactions/batch-status', { method: 'POST', body: { ids, status } }),
   batchDeleteTransactions: (ids) =>

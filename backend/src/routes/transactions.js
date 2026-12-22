@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
 const express = require('express');
 const { db, getLocalDateString } = require('../db');
 const { deriveCreditCardPeriod } = require('../lib/cardPeriod');
@@ -863,6 +864,45 @@ router.patch('/:id/status', (req, res) => {
     .get(id, req.userId);
 
   return res.json(normalizeTransaction(updated));
+});
+
+// Clear ALL transactions of the logged-in user (requires password + "LIMPAR" confirmation)
+router.delete('/clear', (req, res) => {
+  const confirmation = typeof req.body?.confirmation === 'string' ? req.body.confirmation.trim() : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+  if (confirmation !== 'LIMPAR') {
+    return res.status(400).json({ error: 'Digite exatamente LIMPAR para confirmar a exclusão.' });
+  }
+
+  if (!password) {
+    return res.status(400).json({ error: 'Informe sua senha atual para confirmar.' });
+  }
+
+  const user = db
+    .prepare('SELECT id, password_hash FROM users WHERE id = ?')
+    .get(req.userId);
+
+  if (!user || !user.password_hash || !bcrypt.compareSync(password, user.password_hash)) {
+    return res.status(401).json({ error: 'Senha atual incorreta.' });
+  }
+
+  const runClear = db.transaction(() => {
+    db.prepare(
+      'UPDATE future_purchases SET transaction_id = NULL WHERE user_id = ? AND transaction_id IS NOT NULL'
+    ).run(req.userId);
+    db.prepare('DELETE FROM card_invoices WHERE user_id = ?').run(req.userId);
+    return db.prepare('DELETE FROM transactions WHERE user_id = ?').run(req.userId);
+  });
+
+  const result = runClear();
+  return res.json({
+    message:
+      result.changes === 0
+        ? 'Nenhuma transação encontrada para remover.'
+        : `${result.changes} transação(ões) removida(s) com sucesso.`,
+    deleted_count: result.changes,
+  });
 });
 
 // Delete transaction (supports ?scope=single|future|all for recurring/installment groups)

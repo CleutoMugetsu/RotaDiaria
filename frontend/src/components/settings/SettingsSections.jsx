@@ -1145,3 +1145,182 @@ export function IntegrationsConfigForms() {
     </div>
   );
 }
+
+/* ==================== Zona de Perigo: Limpar Transações ==================== */
+export function ClearTransactionsDangerCard({ onCleared }) {
+  const [open, setOpen] = useState(false);
+  const [confirmation, setConfirmation] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [resultMsg, setResultMsg] = useState('');
+
+  function openModal() {
+    setConfirmation('');
+    setPassword('');
+    setShowPassword(false);
+    setError('');
+    setOpen(true);
+  }
+
+  function closeModal() {
+    if (busy) return;
+    setOpen(false);
+    setConfirmation('');
+    setPassword('');
+    setShowPassword(false);
+    setError('');
+  }
+
+  async function handleConfirm(e) {
+    e.preventDefault();
+    setError('');
+    if (confirmation.trim() !== 'LIMPAR') {
+      setError('Digite exatamente LIMPAR para confirmar.');
+      return;
+    }
+    if (!password) {
+      setError('Informe sua senha atual.');
+      return;
+    }
+
+    try {
+      setBusy(true);
+      const res = await api.clearTransactions({
+        confirmation: confirmation.trim(),
+        password,
+      });
+      setOpen(false);
+      setConfirmation('');
+      setPassword('');
+      setResultMsg(
+        res?.message || `${res?.deleted_count ?? 0} transação(ões) removida(s) com sucesso.`
+      );
+      await onCleared?.();
+    } catch (err) {
+      setError(err.message || 'Não foi possível limpar as transações.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const canSubmit = confirmation.trim() === 'LIMPAR' && password.length > 0 && !busy;
+
+  return (
+    <div className="rounded-xl border-2 border-red-500/40 bg-red-500/[0.03] p-5">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-red-500" />
+            <h3 className="text-sm font-semibold text-red-600 dark:text-red-400">
+              Zona de Perigo — Limpar Transações
+            </h3>
+          </div>
+          <p className="max-w-2xl text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+            Remove <strong>todas as transações</strong> (receitas, despesas, transferências,
+            parcelamentos e faturas pagas) apenas da sua conta de forma irreversível. Suas contas
+            bancárias, cartões de crédito, categorias, compras futuras, orçamentos e rotinas
+            permanecerão intactos.
+          </p>
+          {resultMsg && (
+            <p className="pt-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+              {resultMsg}
+            </p>
+          )}
+        </div>
+
+        <Button
+          variant="destructive"
+          size="sm"
+          className="shrink-0"
+          onClick={openModal}
+        >
+          <Trash2 className="h-4 w-4" />
+          Limpar todas as transações
+        </Button>
+      </div>
+
+      <DialogShell
+        open={open}
+        onClose={closeModal}
+        title="Confirmar limpeza de transações"
+        description="Esta ação exige dupla confirmação e não pode ser desfeita."
+        maxWidthClass="sm:max-w-md"
+      >
+        <form onSubmit={handleConfirm} className="space-y-4">
+          <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs leading-relaxed text-red-700 dark:text-red-300">
+            <strong className="font-semibold">Atenção:</strong> todas as suas transações e faturas
+            pagas serão apagadas permanentemente. Contas, cartões, categorias, compras futuras,
+            orçamentos e rotinas serão mantidos intactos.
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="clear-tx-confirm">
+              Digite <code className="font-semibold text-red-600 dark:text-red-400">LIMPAR</code>{' '}
+              para confirmar
+            </Label>
+            <Input
+              id="clear-tx-confirm"
+              value={confirmation}
+              onChange={(e) => setConfirmation(e.target.value)}
+              placeholder="LIMPAR"
+              autoComplete="off"
+              disabled={busy}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="clear-tx-password">Senha atual</Label>
+            <div className="relative">
+              <Input
+                id="clear-tx-password"
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Digite sua senha atual"
+                autoComplete="current-password"
+                className="pr-10"
+                disabled={busy}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                tabIndex={-1}
+                aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+          </div>
+
+          {error && (
+            <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-300">
+              {error}
+            </p>
+          )}
+
+          <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+            <Button type="button" variant="outline" onClick={closeModal} disabled={busy}>
+              Cancelar
+            </Button>
+            <Button type="submit" variant="destructive" disabled={!canSubmit}>
+              {busy ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Limpando...
+                </>
+              ) : (
+                <>
+                  <Trash2 className="h-4 w-4" />
+                  Apagar todas as transações
+                </>
+              )}
+            </Button>
+          </div>
+        </form>
+      </DialogShell>
+    </div>
+  );
+}
