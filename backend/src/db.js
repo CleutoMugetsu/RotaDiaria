@@ -32,7 +32,10 @@ const dbPath = process.env.DB_PATH
   ? path.resolve(process.env.DB_PATH)
   : path.resolve(__dirname, '../../data/database.sqlite');
 
+const uploadsDir = path.join(path.dirname(dbPath), 'uploads');
+
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+fs.mkdirSync(uploadsDir, { recursive: true });
 
 const db = new Database(dbPath);
 const journalMode = process.env.SQLITE_JOURNAL_MODE || 'DELETE';
@@ -114,6 +117,17 @@ db.exec(`
     user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
     task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     content TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS task_attachments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    original_name TEXT NOT NULL,
+    stored_name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
@@ -297,6 +311,8 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_routine_logs_date ON routine_logs(date);
   CREATE INDEX IF NOT EXISTS idx_task_comments_user_id ON task_comments(user_id);
   CREATE INDEX IF NOT EXISTS idx_task_comments_task_id ON task_comments(task_id);
+  CREATE INDEX IF NOT EXISTS idx_task_attachments_user_id ON task_attachments(user_id);
+  CREATE INDEX IF NOT EXISTS idx_task_attachments_task_id ON task_attachments(task_id);
   CREATE INDEX IF NOT EXISTS idx_accounts_user_id ON accounts(user_id);
   CREATE INDEX IF NOT EXISTS idx_credit_cards_user_id ON credit_cards(user_id);
   CREATE INDEX IF NOT EXISTS idx_card_invoices_user_id ON card_invoices(user_id);
@@ -398,6 +414,7 @@ function getLocalDateString(date = new Date()) {
 module.exports = {
   db,
   dbPath,
+  uploadsDir,
   getLocalDateString,
   seedDefaultCategoriesForUser,
 };

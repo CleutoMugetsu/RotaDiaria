@@ -1,5 +1,11 @@
 const express = require('express');
 const { db, getLocalDateString } = require('../db');
+const {
+  attachmentUpload,
+  removeAttachmentFile,
+  resolveStoredMimeType,
+  sanitizeOriginalName,
+} = require('../lib/uploads');
 
 const router = express.Router();
 
@@ -10,6 +16,7 @@ const TASK_SELECT_WITH_META = `
   SELECT
     tasks.*,
     (SELECT COUNT(*) FROM task_comments c WHERE c.task_id = tasks.id AND c.user_id = tasks.user_id) AS comments_count,
+    (SELECT COUNT(*) FROM task_attachments att WHERE att.task_id = tasks.id AND att.user_id = tasks.user_id) AS attachments_count,
     (SELECT tr.id FROM transactions tr WHERE tr.task_id = tasks.id AND tr.user_id = tasks.user_id LIMIT 1) AS linked_transaction_id
   FROM tasks
 `;
@@ -29,6 +36,7 @@ function normalizeTask(row) {
     recurrence_generated: Boolean(row.recurrence_generated),
     recurrence_day: row.recurrence_day ?? null,
     comments_count: row.comments_count ?? 0,
+    attachments_count: row.attachments_count ?? 0,
     linked_transaction_id: row.linked_transaction_id ?? null,
   };
 }
@@ -630,6 +638,11 @@ router.delete('/:id', (req, res) => {
     return res.status(400).json({ error: 'ID inválido.' });
   }
 
+  // Gather stored filenames before ON DELETE CASCADE removes task_attachments rows
+  const attachments = db
+    .prepare('SELECT stored_name FROM task_attachments WHERE task_id = ? AND user_id = ?')
+    .all(id, req.userId);
+
   const result = db
     .prepare('DELETE FROM tasks WHERE id = ? AND user_id = ?')
     .run(id, req.userId);
@@ -638,8 +651,112 @@ router.delete('/:id', (req, res) => {
     return res.status(404).json({ error: 'Registro não encontrado.' });
   }
 
+  for (const att of attachments) {
+    removeAttachmentFile(req.userId, att.stored_name);
+  }
+
   return res.json({ message: 'Registro excluído com sucesso.', id });
 });
+
+// Attachments (proofs, documents, photos)
+router.get('/:id/attachments', (req, res) => {
+  const taskId = Number(req.params.id);
+  if (!Number.isInteger(taskId) || taskId <= 0) {
+    return res.status(400).json({ error: 'ID inválido.' });
+  }
+
+  const taskExists = db
+    .prepare('SELECT id FROM tasks WHERE id = ? AND user_id = ?')
+    .get(taskId, req.userId);
+  if (!taskExists) {
+    return res.status(404).json({ error: 'Registro não encontrado.' });
+  }
+
+  const rows = db
+    .prepare(`
+      SELECT id, task_id, original_name, mime_type, size_bytes, created_at
+      FROM task_attachments
+      WHERE task_id = ? AND user_id = ?
+      ORDER BY created_at DESC, id DESC
+    `)
+    .all(taskId, req.userId);
+
+  return res.json(rows);
+});
+
+router.post(
+  '/:id/attachments',
+  (req, res, next) => {
+    const taskId = Number(req.params.id);
+    if (!Number.isInteger(taskId) || taskId <= 0) {
+      return res.status(400).json({ error: 'ID inválido.' });
+    }
+
+    const taskExists = db
+      .prepare('SELECT id FROM tasks WHERE id = ? AND user_id = ?')
+      .get(taskId, req.userId);
+    if (!taskExists) {
+      return res.status(404).json({ error: 'Registro não encontrado.' });
+    }
+
+    req.attachmentTaskId = taskId;
+    return next();
+  },
+  (req, res, next) => {
+    attachmentUpload.single('file')(req, res, (err) => {
+      if (err) {
+        if (err.code === 'LIMIT_FILE_SIZE') {
+          return res.status(413).json({ error: 'Arquivo muito grande. O limite é de 10 MB por anexo.' });
+        }
+        return res.status(err.status || 400).json({ error: err.message || 'Falha no upload do arquivo.' });
+      }
+      return next();
+    });
+  },
+  (req, res) => {
+    if (!req.file) {
+      return res.status(400).json({ error: 'Envie um arquivo no campo "file".' });
+    }
+
+    const originalName = sanitizeOriginalName(req.file.originalname);
+    const mimeType = resolveStoredMimeType(originalName, req.file.mimetype);
+    const sizeBytes = Number(req.file.size) || 0;
+
+    try {
+      const insertRes = db
+        .prepare(`
+          INSERT INTO task_attachments (user_id, task_id, original_name, stored_name, mime_type, size_bytes)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          req.userId,
+          req.attachmentTaskId,
+          originalName,
+          req.file.filename,
+          mimeType,
+          sizeBytes
+        );
+
+      db.prepare("UPDATE tasks SET updated_at = datetime('now') WHERE id = ? AND user_id = ?").run(
+        req.attachmentTaskId,
+        req.userId
+      );
+
+      const created = db
+        .prepare(`
+          SELECT id, task_id, original_name, mime_type, size_bytes, created_at
+          FROM task_attachments
+          WHERE id = ? AND user_id = ?
+        `)
+        .get(insertRes.lastInsertRowid, req.userId);
+
+      return res.status(201).json(created);
+    } catch (err) {
+      removeAttachmentFile(req.userId, req.file.filename);
+      return res.status(500).json({ error: err.message || 'Erro ao salvar anexo.' });
+    }
+  }
+);
 
 // Comments (GLPI-style follow-ups)
 router.get('/:id/comments', (req, res) => {

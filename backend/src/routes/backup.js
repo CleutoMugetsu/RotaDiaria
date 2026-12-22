@@ -1,5 +1,6 @@
 const express = require('express');
 const { db, dbPath, getLocalDateString, seedDefaultCategoriesForUser } = require('../db');
+const { removeUserAttachmentDir } = require('../lib/uploads');
 
 const router = express.Router();
 
@@ -66,6 +67,9 @@ router.post('/import', (req, res) => {
   const transactions = Array.isArray(data.transactions) ? data.transactions : [];
 
   const restore = db.transaction(() => {
+    // Clean up physical attachment files for this user before cascading DB deletes
+    removeUserAttachmentDir(uid);
+
     // Delete strictly this user's data
     db.prepare('DELETE FROM transactions WHERE user_id = ?').run(uid);
     db.prepare('DELETE FROM card_invoices WHERE user_id = ?').run(uid);
