@@ -1,0 +1,11 @@
+# Proxy reverso local com HTTPS interno (Caddy) para uso completo do PWA no celular.
+# Para customizar com domínio local (ex.: rotina.local), troque ":443" por "rotina.local".
+
+:80 {
+	redir https://{host}{uri} permanent
+}
+
+:443 {
+	tls internal
+	reverse_proxy rotina:3000
+}

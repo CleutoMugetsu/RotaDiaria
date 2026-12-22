@@ -1,6 +1,16 @@
+const fs = require('fs');
 const express = require('express');
 const { db, dbPath, getLocalDateString, seedDefaultCategoriesForUser } = require('../db');
+const { requireAdmin } = require('../middleware/auth');
 const { removeUserAttachmentDir } = require('../lib/uploads');
+const {
+  getAutoBackupConfig,
+  getSchedulerStatus,
+  listAutoBackups,
+  resolveAutoBackupPath,
+  runAutoBackup,
+  deleteAutoBackup,
+} = require('../lib/autoBackup');
 
 const router = express.Router();
 
@@ -44,6 +54,55 @@ router.get('/export', (req, res) => {
 router.get('/sqlite', (_req, res) => {
   const filename = `rotina-database-${getLocalDateString()}.sqlite`;
   return res.download(dbPath, filename);
+});
+
+// Admin-only automatic server backups
+router.get('/auto', requireAdmin, (_req, res) => {
+  return res.json({
+    config: getAutoBackupConfig(),
+    scheduler: getSchedulerStatus(),
+    backups: listAutoBackups(),
+  });
+});
+
+router.post('/auto/run', requireAdmin, async (_req, res) => {
+  try {
+    const result = await runAutoBackup();
+    return res.status(201).json({
+      message: 'Snapshot gerado com sucesso.',
+      ...result,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Erro ao gerar snapshot.' });
+  }
+});
+
+router.get('/auto/:filename', requireAdmin, (req, res) => {
+  const filename = String(req.params.filename || '');
+  const filePath = resolveAutoBackupPath(filename);
+  if (!filePath) {
+    return res.status(400).json({ error: 'Nome de arquivo de backup inválido.' });
+  }
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).json({ error: 'Snapshot não encontrado.' });
+  }
+
+  res.setHeader('Content-Type', 'application/x-sqlite3');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  return res.sendFile(filePath);
+});
+
+router.delete('/auto/:filename', requireAdmin, (req, res) => {
+  const filename = String(req.params.filename || '');
+  const result = deleteAutoBackup(filename);
+  if (!result.valid) {
+    return res.status(400).json({ error: 'Nome de arquivo de backup inválido.' });
+  }
+  if (!result.deleted) {
+    return res.status(404).json({ error: 'Snapshot não encontrado.' });
+  }
+  return res.json({ message: 'Snapshot excluído com sucesso.', filename });
 });
 
 router.post('/import', (req, res) => {

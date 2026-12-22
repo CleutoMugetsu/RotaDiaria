@@ -1,0 +1,24 @@
+# Override opcional para subir o Rotina com HTTPS local via Caddy.
+# Uso:
+#   docker compose -f docker-compose.yml -f docker-compose.https.yml up -d --build
+#
+# O docker-compose.yml padrão continua funcionando normalmente na porta 3010 (HTTP).
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: rotina-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - rotina
+
+volumes:
+  caddy_data:
+  caddy_config:

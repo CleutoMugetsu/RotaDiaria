@@ -290,6 +290,32 @@ export const api = {
   },
   importBackup: (payload) => request('/backup/import', { method: 'POST', body: payload }),
 
+  // Admin: Automatic Server Backups
+  getAutoBackups: () => request('/backup/auto'),
+  runAutoBackup: () => request('/backup/auto/run', { method: 'POST' }),
+  deleteAutoBackup: (filename) =>
+    request(`/backup/auto/${encodeURIComponent(filename)}`, { method: 'DELETE' }),
+  fetchAutoBackupBlob: async (filename) => {
+    const token = getAuthToken();
+    const response = await fetch(`${API_BASE}/backup/auto/${encodeURIComponent(filename)}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (response.status === 401 && unauthorizedHandler) {
+      unauthorizedHandler();
+    }
+    if (!response.ok) {
+      let message = `Erro ao baixar snapshot (${response.status}).`;
+      try {
+        const errData = await response.json();
+        if (errData?.error) message = errData.error;
+      } catch {
+        // ignore JSON parse error
+      }
+      throw new Error(message);
+    }
+    return response.blob();
+  },
+
   // Daily Routines
   getRoutines: (params) => request(`/routines${buildQuery(params)}`),
   getRoutinesToday: (date) => request(`/routines/today${buildQuery({ date })}`),

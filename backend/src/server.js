@@ -3,6 +3,7 @@ const path = require('path');
 const express = require('express');
 const cors = require('cors');
 const { dbPath } = require('./db');
+const { startAutoBackupScheduler } = require('./lib/autoBackup');
 const { requireAuth, requireAdmin } = require('./middleware/auth');
 
 const authRouter = require('./routes/auth');
@@ -85,4 +86,5 @@ app.use((err, _req, res, _next) => {
 app.listen(PORT, HOST, () => {
   console.log(`Rotina backend v2.0 rodando em http://${HOST}:${PORT}`);
   console.log(`SQLite salvo em: ${dbPath}`);
+  startAutoBackupScheduler();
 });

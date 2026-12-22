@@ -106,6 +106,9 @@ npm run dev
 | `PORT` | `3000` | Porta interna do Express |
 | `DB_PATH` | `./data/database.sqlite` | Caminho do arquivo SQLite |
 | `JWT_SECRET` | Gerado em `./data/.jwt_secret` | Segredo para assinatura dos tokens JWT |
+| `AUTO_BACKUP_ENABLED` | `true` | Ativa/desativa o backup automático em `./data/backups/` |
+| `AUTO_BACKUP_INTERVAL_HOURS` | `24` | Intervalo em horas entre snapshots automáticos |
+| `AUTO_BACKUP_KEEP` | `14` | Quantidade de snapshots mantidos na rotação |
 | `SQLITE_JOURNAL_MODE` | `DELETE` | Modo de journal do SQLite (`DELETE` recomendado no Windows/Docker) |
 | `TZ` | `America/Sao_Paulo` | Fuso horário no container Docker |
 
@@ -115,3 +118,4 @@ npm run dev
 
 - [docs/PLANO.md](docs/PLANO.md) — Linha do tempo completa da jornada (Passado → Presente → Futuro)
 - [docs/CHANGELOG.md](docs/CHANGELOG.md) — Registro técnico de todas as mudanças e validações
+- [docs/HTTPS_E_BACKUP.md](docs/HTTPS_E_BACKUP.md) — Guia de HTTPS local com Caddy e backup automático agendado

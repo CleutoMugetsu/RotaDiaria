@@ -287,6 +287,7 @@ export default function App() {
         isOpen={backupModalOpen}
         onClose={() => setBackupModalOpen(false)}
         onRestored={handleDataChanged}
+        isAdmin={user?.role === 'admin'}
       />
 
       <GlobalSearchModal
