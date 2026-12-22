@@ -31,6 +31,26 @@ function signToken(user) {
   });
 }
 
+function verifyToken(token) {
+  return jwt.verify(token, JWT_SECRET);
+}
+
+function formatPublicUser(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    role: row.role || 'user',
+    has_google_linked: Boolean(row.google_id),
+    created_at: row.created_at,
+  };
+}
+
+function hashApiToken(rawToken) {
+  return crypto.createHash('sha256').update(String(rawToken)).digest('hex');
+}
+
 function extractToken(req) {
   const authHeader = req.headers.authorization || '';
   if (authHeader.startsWith('Bearer ')) {
@@ -48,23 +68,59 @@ function requireAuth(req, res, next) {
     return res.status(401).json({ error: 'Autenticação necessária. Faça login para continuar.' });
   }
 
+  // Personal API tokens (rot_...)
+  if (token.startsWith('rot_')) {
+    const tokenHash = hashApiToken(token);
+    const row = db
+      .prepare(`
+        SELECT
+          t.id AS api_token_id,
+          u.id, u.name, u.email, u.role, u.google_id, u.created_at
+        FROM api_tokens t
+        JOIN users u ON u.id = t.user_id
+        WHERE t.token_hash = ? AND t.revoked_at IS NULL
+      `)
+      .get(tokenHash);
+
+    if (!row) {
+      return res.status(401).json({ error: 'Token de API inválido ou revogado.' });
+    }
+
+    try {
+      const ip = (req.headers['x-forwarded-for'] || req.ip || '').toString().split(',')[0].trim();
+      db.prepare("UPDATE api_tokens SET last_used_at = datetime('now'), last_used_ip = ? WHERE id = ?").run(
+        ip || null,
+        row.api_token_id
+      );
+    } catch {
+      // ignore metadata update failure
+    }
+
+    req.user = formatPublicUser(row);
+    req.userId = row.id;
+    req.authType = 'api_token';
+    return next();
+  }
+
+  // Standard JWT session
   let payload;
   try {
-    payload = jwt.verify(token, JWT_SECRET);
+    payload = verifyToken(token);
   } catch {
     return res.status(401).json({ error: 'Sessão expirada ou token inválido.' });
   }
 
   const user = db
-    .prepare('SELECT id, name, email, role, created_at FROM users WHERE id = ?')
+    .prepare('SELECT id, name, email, role, google_id, created_at FROM users WHERE id = ?')
     .get(Number(payload.sub));
 
   if (!user) {
     return res.status(401).json({ error: 'Usuário não encontrado.' });
   }
 
-  req.user = user;
+  req.user = formatPublicUser(user);
   req.userId = user.id;
+  req.authType = 'jwt';
   return next();
 }
 
@@ -77,6 +133,9 @@ function requireAdmin(req, res, next) {
 
 module.exports = {
   signToken,
+  verifyToken,
+  hashApiToken,
+  formatPublicUser,
   requireAuth,
   requireAdmin,
 };

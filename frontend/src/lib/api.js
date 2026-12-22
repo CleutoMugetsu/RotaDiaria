@@ -82,6 +82,8 @@ export const api = {
   health: () => request('/health', { skipAuth: true, ignoreUnauthorized: true }),
 
   // Auth
+  getAuthProviders: () =>
+    request('/auth/providers', { skipAuth: true, ignoreUnauthorized: true }),
   login: (payload) =>
     request('/auth/login', {
       method: 'POST',
@@ -90,6 +92,43 @@ export const api = {
       ignoreUnauthorized: true,
     }),
   me: () => request('/auth/me', { ignoreUnauthorized: true }),
+  updateProfile: (payload) => request('/auth/profile', { method: 'PUT', body: payload }),
+  updatePassword: (payload) => request('/auth/password', { method: 'PUT', body: payload }),
+
+  // Passkeys (WebAuthn)
+  getPasskeys: () => request('/auth/passkeys'),
+  getPasskeyRegisterOptions: () =>
+    request('/auth/passkeys/register/options', { method: 'POST' }),
+  verifyPasskeyRegister: (payload) =>
+    request('/auth/passkeys/register/verify', { method: 'POST', body: payload }),
+  renamePasskey: (id, name) =>
+    request(`/auth/passkeys/${id}`, { method: 'PATCH', body: { name } }),
+  deletePasskey: (id) => request(`/auth/passkeys/${id}`, { method: 'DELETE' }),
+  getPasskeyLoginOptions: (email) =>
+    request('/auth/passkeys/login/options', {
+      method: 'POST',
+      body: email ? { email } : {},
+      skipAuth: true,
+      ignoreUnauthorized: true,
+    }),
+  verifyPasskeyLogin: (payload) =>
+    request('/auth/passkeys/login/verify', {
+      method: 'POST',
+      body: payload,
+      skipAuth: true,
+      ignoreUnauthorized: true,
+    }),
+
+  // Google OAuth unlink
+  unlinkGoogle: () => request('/auth/google/link', { method: 'DELETE' }),
+
+  // Settings: API Tokens & Integrations
+  getApiTokens: () => request('/settings/api-tokens'),
+  createApiToken: (name) => request('/settings/api-tokens', { method: 'POST', body: { name } }),
+  revokeApiToken: (id) => request(`/settings/api-tokens/${id}`, { method: 'DELETE' }),
+  getIntegrationsConfig: () => request('/settings/integrations'),
+  updateIntegrationsConfig: (payload) =>
+    request('/settings/integrations', { method: 'PUT', body: payload }),
 
   // Admin: Users management
   getUsers: () => request('/users'),
