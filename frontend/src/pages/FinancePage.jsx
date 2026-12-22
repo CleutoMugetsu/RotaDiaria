@@ -16,12 +16,14 @@ import {
   AlertCircle,
   Receipt,
   EyeOff,
+  BarChart3,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { usePrivacy } from '../context/PrivacyContext';
 import CardInvoiceModal from '../components/CardInvoiceModal';
 import CashFlowTable from '../components/CashFlowTable';
 import TransactionModal from '../components/TransactionModal';
+import FinanceAnalyticsPanel, { DeltaBadge } from '../components/FinanceAnalyticsPanel';
 import {
   ACCOUNT_TYPES,
   ACCOUNT_TYPE_LABELS,
@@ -48,6 +50,9 @@ export default function FinancePage({
   const [summary, setSummary] = useState(null);
   const [cardsForMonth, setCardsForMonth] = useState([]);
   const [transactions, setTransactions] = useState([]);
+  const [budgetsData, setBudgetsData] = useState(null);
+  const [analyticsData, setAnalyticsData] = useState(null);
+  const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'analytics'
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -65,6 +70,7 @@ export default function FinancePage({
     if (focusTarget.month && /^\d{4}-\d{2}$/.test(focusTarget.month)) {
       setMonth(focusTarget.month);
     }
+    setActiveTab('overview');
     setFilters((prev) => ({
       ...prev,
       search: focusTarget.search ?? '',
@@ -97,14 +103,18 @@ export default function FinancePage({
       if (filters.source.startsWith('acc:')) params.account_id = filters.source.slice(4);
       if (filters.source.startsWith('card:')) params.credit_card_id = filters.source.slice(5);
 
-      const [sumRes, cardsRes, txRes] = await Promise.all([
+      const [sumRes, cardsRes, txRes, budRes, anaRes] = await Promise.all([
         api.getTransactionsSummary(month),
         api.getCreditCards(month),
         api.getTransactions(params),
+        api.getBudgets(month),
+        api.getFinanceAnalytics(month),
       ]);
       setSummary(sumRes);
       setCardsForMonth(cardsRes || []);
       setTransactions(txRes || []);
+      setBudgetsData(budRes || null);
+      setAnalyticsData(anaRes || null);
     } catch (err) {
       setError(err.message || 'Erro ao carregar dados financeiros.');
     } finally {
@@ -205,6 +215,11 @@ export default function FinancePage({
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             Recebido: {maskCurrency(summary?.income_paid || 0)}
           </p>
+          {analyticsData?.kpi_comparison?.income && (
+            <div className="mt-2">
+              <DeltaBadge delta={analyticsData.kpi_comparison.income.delta_percent} />
+            </div>
+          )}
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
@@ -220,6 +235,11 @@ export default function FinancePage({
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             Pago: {maskCurrency(summary?.expense_paid || 0)}
           </p>
+          {analyticsData?.kpi_comparison?.expense && (
+            <div className="mt-2">
+              <DeltaBadge delta={analyticsData.kpi_comparison.expense.delta_percent} invert />
+            </div>
+          )}
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
@@ -241,6 +261,11 @@ export default function FinancePage({
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             Realizado: {maskCurrency(summary?.month_balance || 0)}
           </p>
+          {analyticsData?.kpi_comparison?.projected && (
+            <div className="mt-2">
+              <DeltaBadge delta={analyticsData.kpi_comparison.projected.delta_percent} />
+            </div>
+          )}
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
@@ -262,9 +287,71 @@ export default function FinancePage({
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             {accounts.length} conta(s) ativa(s)
           </p>
+          {analyticsData?.kpi_comparison?.balance && (
+            <div className="mt-2">
+              <DeltaBadge
+                delta={analyticsData.kpi_comparison.balance.delta_percent}
+                suffix="bal. real."
+              />
+            </div>
+          )}
         </div>
       </div>
 
+      {/* Sub-tabs */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
+        <button
+          type="button"
+          onClick={() => setActiveTab('overview')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+            activeTab === 'overview'
+              ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/25'
+              : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+          }`}
+        >
+          <Wallet className="h-3.5 w-3.5" />
+          Contas &amp; Fluxo
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('analytics')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+            activeTab === 'analytics'
+              ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/25'
+              : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+          }`}
+        >
+          <BarChart3 className="h-3.5 w-3.5" />
+          Análises &amp; Orçamentos
+          {((budgetsData?.totals?.exceeded_count || 0) + (budgetsData?.totals?.warning_count || 0)) > 0 && (
+            <span
+              className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                (budgetsData?.totals?.exceeded_count || 0) > 0
+                  ? 'bg-red-500 text-white'
+                  : 'bg-amber-500 text-slate-950'
+              }`}
+            >
+              {(budgetsData?.totals?.exceeded_count || 0) + (budgetsData?.totals?.warning_count || 0)}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {activeTab === 'analytics' ? (
+        <FinanceAnalyticsPanel
+          month={month}
+          categories={financeCategories}
+          budgetsData={budgetsData}
+          analytics={analyticsData}
+          loading={loading}
+          onChanged={async () => {
+            await load();
+            onFinanceChanged?.();
+          }}
+          onError={(msg) => setError(msg)}
+        />
+      ) : (
+        <>
       {/* Accounts & Credit Cards */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         {/* Accounts */}
@@ -465,6 +552,8 @@ export default function FinancePage({
         onError={(msg) => setError(msg)}
         onNavigateTickets={onNavigateTickets}
       />
+        </>
+      )}
 
       {/* Modals */}
       {txModal.open && (

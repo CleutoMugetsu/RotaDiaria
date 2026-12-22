@@ -195,6 +195,14 @@ export const api = {
   searchGlobal: (q, limit = 8) => request(`/search${buildQuery({ q, limit })}`),
   getNotificationsSummary: (date) => request(`/notifications/summary${buildQuery({ date })}`),
 
+  // Finance: Budgets & Analytics
+  getBudgets: (month) => request(`/budgets${buildQuery({ month })}`),
+  upsertBudget: (payload) => request('/budgets', { method: 'POST', body: payload }),
+  copyPreviousBudgets: (month) =>
+    request('/budgets/copy-previous', { method: 'POST', body: { month } }),
+  deleteBudget: (id) => request(`/budgets/${id}`, { method: 'DELETE' }),
+  getFinanceAnalytics: (month) => request(`/finance/analytics${buildQuery({ month })}`),
+
   // Finance: Accounts
   getAccounts: () => request('/accounts'),
   createAccount: (payload) => request('/accounts', { method: 'POST', body: payload }),
