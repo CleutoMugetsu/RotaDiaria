@@ -1,0 +1,14 @@
+services:
+  rotina:
+    build: .
+    container_name: rotina
+    restart: unless-stopped
+    ports:
+      - "3010:3000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DB_PATH: /app/data/database.sqlite
+      TZ: America/Sao_Paulo
