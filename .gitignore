@@ -4,3 +4,4 @@ frontend/dist/
 .env
 *.log
 _referencia_financeiro/
+docs/

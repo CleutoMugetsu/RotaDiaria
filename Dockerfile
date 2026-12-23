@@ -22,7 +22,6 @@ COPY backend/package*.json ./backend/
 RUN npm --prefix /app/backend ci --omit=dev
 
 COPY backend/src ./backend/src
-COPY docs/CHANGELOG.md ./docs/CHANGELOG.md
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 
 RUN mkdir -p /app/data
