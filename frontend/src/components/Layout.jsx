@@ -16,6 +16,7 @@ import {
   EyeOff,
   Settings,
   ScrollText,
+  MessageSquare,
   MessageSquareHeart,
   LogOut,
   Layers,
@@ -57,6 +58,7 @@ export default function Layout({
   onNewRecord,
   onOpenSearch,
   onOpenNotifications,
+  onOpenAssistant,
   onOpenChangelog,
   onOpenFeedback,
   notificationCounts,
@@ -124,6 +126,16 @@ export default function Layout({
               aria-label="Abrir menu"
             >
               {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenAssistant}
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300 dark:hover:border-indigo-500/60 dark:hover:text-indigo-400"
+              aria-label="Abrir Assistente Rotina"
+              title="Assistente Rotina"
+            >
+              <MessageSquare className="h-4 w-4" />
             </button>
 
             <button

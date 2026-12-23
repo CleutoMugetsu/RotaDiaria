@@ -4,6 +4,7 @@ const express = require('express');
 const cors = require('cors');
 const { dbPath } = require('./db');
 const { startAutoBackupScheduler } = require('./lib/autoBackup');
+const { startTelegramBot } = require('./lib/telegramBot');
 const { requireAuth, requireAdmin } = require('./middleware/auth');
 
 const authRouter = require('./routes/auth');
@@ -25,6 +26,7 @@ const ofxImportRouter = require('./routes/ofxImport');
 const futurePurchasesRouter = require('./routes/futurePurchases');
 const changelogRouter = require('./routes/changelog');
 const settingsRouter = require('./routes/settings');
+const assistantRouter = require('./routes/assistant');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -66,6 +68,7 @@ app.use('/api/finance', requireAuth, financeAnalyticsRouter);
 app.use('/api/future-purchases', requireAuth, futurePurchasesRouter);
 app.use('/api/changelog', requireAuth, changelogRouter);
 app.use('/api/settings', requireAuth, settingsRouter);
+app.use('/api/assistant', requireAuth, assistantRouter);
 
 app.use('/api/*', (_req, res) => {
   res.status(404).json({ error: 'Endpoint da API não encontrado.' });
@@ -93,4 +96,5 @@ app.listen(PORT, HOST, () => {
   console.log(`Rotina backend v2.0 rodando em http://${HOST}:${PORT}`);
   console.log(`SQLite salvo em: ${dbPath}`);
   startAutoBackupScheduler();
+  startTelegramBot();
 });

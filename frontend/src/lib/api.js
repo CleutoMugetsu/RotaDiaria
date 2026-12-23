@@ -289,6 +289,12 @@ export const api = {
   // Changelog
   getChangelog: () => request('/changelog'),
 
+  // Assistant (Unified AI Chat)
+  getAssistantMessages: () => request('/assistant/messages'),
+  sendAssistantMessage: (text) =>
+    request('/assistant/message', { method: 'POST', body: { text } }),
+  clearAssistantMessages: () => request('/assistant/messages', { method: 'DELETE' }),
+
   // Finance: Accounts
   getAccounts: () => request('/accounts'),
   createAccount: (payload) => request('/accounts', { method: 'POST', body: payload }),

@@ -8,6 +8,7 @@ import GlobalSearchModal from './components/GlobalSearchModal';
 import NotificationsPopover from './components/NotificationsPopover';
 import ChangelogModal from './components/ChangelogModal';
 import FeedbackModal from './components/FeedbackModal';
+import AssistantDrawer from './components/AssistantDrawer';
 import AuthPage from './pages/AuthPage';
 import DashboardPage from './pages/DashboardPage';
 import RoutineHubPage from './pages/RoutineHubPage';
@@ -44,6 +45,7 @@ export default function App() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [changelogOpen, setChangelogOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const [notificationsSummary, setNotificationsSummary] = useState(null);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [transactionFocus, setTransactionFocus] = useState(null);
@@ -100,6 +102,7 @@ export default function App() {
       setNotificationsOpen(false);
       setChangelogOpen(false);
       setFeedbackOpen(false);
+      setAssistantOpen(false);
       setActivePage('dashboard');
       setRoutineSubTab('daily');
       setSettingsTab('categories');
@@ -126,14 +129,24 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [user]);
 
-  function bumpRefresh() {
+  const bumpRefresh = useCallback(() => {
     setRefreshKey((k) => k + 1);
-  }
+  }, []);
 
-  async function handleDataChanged() {
+  const handleDataChanged = useCallback(async () => {
     await loadSharedData();
     bumpRefresh();
-  }
+  }, [loadSharedData, bumpRefresh]);
+
+  // Listen to global refresh events dispatched by AssistantDrawer
+  useEffect(() => {
+    if (!user) return undefined;
+    function handleGlobalUpdate() {
+      handleDataChanged();
+    }
+    window.addEventListener('rotina:data-updated', handleGlobalUpdate);
+    return () => window.removeEventListener('rotina:data-updated', handleGlobalUpdate);
+  }, [user, handleDataChanged]);
 
   // Maps both new top-nav keys and legacy sub-route shortcuts cleanly
   function navigateTo(target) {
@@ -350,6 +363,11 @@ export default function App() {
         setNotificationsOpen(true);
         loadNotifications();
       }}
+      onOpenAssistant={() => {
+        setSearchOpen(false);
+        setNotificationsOpen(false);
+        setAssistantOpen((v) => !v);
+      }}
       onOpenChangelog={() => setChangelogOpen(true)}
       onOpenFeedback={() => setFeedbackOpen(true)}
       notificationCounts={notificationsSummary?.counts}
@@ -400,6 +418,17 @@ export default function App() {
       <ChangelogModal isOpen={changelogOpen} onClose={() => setChangelogOpen(false)} />
 
       <FeedbackModal isOpen={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
+
+      <AssistantDrawer
+        isOpen={assistantOpen}
+        onClose={() => setAssistantOpen(false)}
+        isAdmin={user?.role === 'admin'}
+        onOpenSettings={() => {
+          setAssistantOpen(false);
+          setSettingsTab('integrations');
+          setActivePage('settings');
+        }}
+      />
     </Layout>
   );
 }

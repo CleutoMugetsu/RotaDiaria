@@ -1,0 +1,940 @@
+const crypto = require('crypto');
+const { db } = require('../db');
+const { getGeminiConfig, DEFAULT_GEMINI_MODEL } = require('./appConfig');
+const { deriveCreditCardPeriod } = require('./cardPeriod');
+const {
+  generateInstallmentOccurrences,
+  generateRecurrenceOccurrences,
+} = require('./recurrence');
+
+const SESSION_TTL_MS = 15 * 60 * 1000;
+const MAX_SESSION_TURNS = 12;
+
+// sessionKey (e.g. 'web:3' or 'tg:123456') -> { history, updatedAt }
+const sessions = new Map();
+
+const VALID_PAYMENT_METHODS = new Set([
+  'credit_card',
+  'pix',
+  'bank_transfer',
+  'debit',
+  'cash',
+  'boleto',
+]);
+
+function round2(value) {
+  return Math.round((Number(value) || 0) * 100) / 100;
+}
+
+function formatBRL(value) {
+  return new Intl.NumberFormat('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+  }).format(Number(value) || 0);
+}
+
+function formatDateBr(dateStr) {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}/.test(dateStr)) return dateStr || '';
+  const [y, m, d] = dateStr.slice(0, 10).split('-');
+  return `${d}/${m}/${y}`;
+}
+
+function getNowInSaoPaulo() {
+  const now = new Date();
+  const dateBr = now.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+  const timeBr = now.toLocaleTimeString('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  const [d, m, y] = dateBr.split('/');
+  const dateIso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  return { dateBr, dateIso, timeBr };
+}
+
+function normalizeDateIso(raw, fallbackIso) {
+  if (!raw || typeof raw !== 'string') return fallbackIso;
+  const trimmed = raw.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(trimmed)) {
+    const [d, m, y] = trimmed.split('/');
+    return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  }
+  return fallbackIso;
+}
+
+function normalizePaymentMethod(raw, originType) {
+  if (!raw) return originType === 'credit_card' ? 'credit_card' : 'pix';
+  const s = String(raw).trim().toLowerCase();
+  if (VALID_PAYMENT_METHODS.has(s)) return s;
+  if (/cart|cr[eé]d/.test(s)) return 'credit_card';
+  if (/pix/.test(s)) return 'pix';
+  if (/transf|ted|doc/.test(s)) return 'bank_transfer';
+  if (/d[eé]b/.test(s)) return 'debit';
+  if (/dinh|esp[eé]c|cash/.test(s)) return 'cash';
+  if (/bolet/.test(s)) return 'boleto';
+  return originType === 'credit_card' ? 'credit_card' : 'pix';
+}
+
+function normalizeText(value) {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function findByName(rows, query) {
+  if (!query || !rows.length) return null;
+  const target = normalizeText(query);
+  if (!target) return null;
+
+  const exact = rows.find((r) => normalizeText(r.name) === target);
+  if (exact) return exact;
+
+  const partial = rows.find((r) => {
+    const n = normalizeText(r.name);
+    return n.includes(target) || target.includes(n);
+  });
+  return partial || null;
+}
+
+/* ==================== Session Memory (multi-turn) ==================== */
+
+function getSession(sessionKey) {
+  const entry = sessions.get(sessionKey);
+  if (!entry) return [];
+  if (Date.now() - entry.updatedAt > SESSION_TTL_MS) {
+    sessions.delete(sessionKey);
+    return [];
+  }
+  return entry.history;
+}
+
+function saveSession(sessionKey, history) {
+  const trimmed = history.slice(-MAX_SESSION_TURNS * 2);
+  sessions.set(sessionKey, {
+    history: trimmed,
+    updatedAt: Date.now(),
+  });
+}
+
+function resetSession(sessionKey) {
+  sessions.delete(sessionKey);
+}
+
+/* ==================== URL Metadata Scraping ==================== */
+
+function extractMetaTag(html, propertyOrName) {
+  if (!html) return undefined;
+  const escaped = propertyOrName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const r1 = new RegExp(
+    `<meta\\s+[^>]*(?:property|name)=["']${escaped}["'][^>]*content=["']([^"']+)["']`,
+    'i'
+  );
+  const m1 = html.match(r1);
+  if (m1?.[1]) return m1[1];
+
+  const r2 = new RegExp(
+    `<meta\\s+[^>]*content=["']([^"']+)["'][^>]*(?:property|name)=["']${escaped}["']`,
+    'i'
+  );
+  const m2 = html.match(r2);
+  if (m2?.[1]) return m2[1];
+  return undefined;
+}
+
+function extractTitleTag(html) {
+  if (!html) return undefined;
+  const m = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  if (!m?.[1]) return undefined;
+  return m[1]
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isBlockedTitle(title) {
+  if (!title) return true;
+  const lower = title.toLowerCase();
+  return (
+    lower.includes('não é possível acessar') ||
+    lower.includes('access denied') ||
+    lower.includes('blocked') ||
+    lower.includes('attention required') ||
+    lower.includes('just a moment') ||
+    lower.includes('robô') ||
+    lower.includes('captcha') ||
+    lower.includes('403 forbidden') ||
+    lower.includes('error 403')
+  );
+}
+
+function extractTitleFromUrlSlug(urlStr) {
+  try {
+    const parsed = new URL(urlStr);
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    const candidates = segments.filter(
+      (s) => s.includes('-') && s.length > 5 && !/^[0-9a-f]{8,}$/i.test(s)
+    );
+    if (candidates.length > 0) {
+      candidates.sort((a, b) => b.split('-').length - a.split('-').length);
+      const words = candidates[0].split('-').filter(Boolean);
+      if (words.length > 1) {
+        const title = words.join(' ');
+        return title.charAt(0).toUpperCase() + title.slice(1);
+      }
+    }
+  } catch {
+    // ignore invalid URL
+  }
+  return undefined;
+}
+
+function extractPriceFromHtml(html) {
+  if (!html) return undefined;
+
+  const metaPrice =
+    extractMetaTag(html, 'product:price:amount') ||
+    extractMetaTag(html, 'og:price:amount') ||
+    extractMetaTag(html, 'itemprop:price') ||
+    extractMetaTag(html, 'price');
+
+  if (metaPrice) {
+    const val = Number.parseFloat(metaPrice.replace(/[^\d.,]/g, '').replace(',', '.'));
+    if (Number.isFinite(val) && val > 0) return val;
+  }
+
+  const itempropMatch =
+    html.match(/itemprop=["']price["'][^>]*content=["']([^"']+)["']/i) ||
+    html.match(/content=["']([^"']+)["'][^>]*itemprop=["']price["']/i);
+  if (itempropMatch?.[1]) {
+    const val = Number.parseFloat(itempropMatch[1].replace(/[^\d.,]/g, '').replace(',', '.'));
+    if (Number.isFinite(val) && val > 0) return val;
+  }
+
+  const jsonLdMatches = html.matchAll(
+    /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
+  );
+  for (const match of jsonLdMatches) {
+    const pMatch = match[1].match(/"(?:lowPrice|price)"\s*:\s*"?([\d]+(?:[.,]\d{1,2})?)"?/i);
+    if (pMatch?.[1]) {
+      const val = Number.parseFloat(pMatch[1].replace(',', '.'));
+      if (Number.isFinite(val) && val > 0) return val;
+    }
+  }
+
+  const twitterData1 = extractMetaTag(html, 'twitter:data1');
+  if (twitterData1) {
+    const m = twitterData1.match(/R\$\s*([\d.]+(?:,\d{2})?)/i);
+    if (m?.[1]) {
+      const val = Number.parseFloat(m[1].replace(/\./g, '').replace(',', '.'));
+      if (Number.isFinite(val) && val > 0) return val;
+    }
+  }
+
+  const brMatch = html.match(
+    /(?:pre[çc]o|valor|price)[\s\S]{0,100}?R\$\s*([\d]{1,3}(?:\.[\d]{3})*,\d{2})/i
+  );
+  if (brMatch?.[1]) {
+    const val = Number.parseFloat(brMatch[1].replace(/\./g, '').replace(',', '.'));
+    if (Number.isFinite(val) && val > 0) return val;
+  }
+
+  return undefined;
+}
+
+async function extractUrlMetadata(url) {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    const response = await fetch(url, {
+      signal: controller.signal,
+      redirect: 'follow',
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+        Accept:
+          'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+        'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
+      },
+    });
+    clearTimeout(timer);
+
+    const html = response.ok ? await response.text() : '';
+    let title =
+      extractMetaTag(html, 'og:title') ||
+      extractMetaTag(html, 'twitter:title') ||
+      extractTitleTag(html);
+
+    if (isBlockedTitle(title)) {
+      title = extractTitleFromUrlSlug(url);
+    }
+
+    let image =
+      extractMetaTag(html, 'og:image') || extractMetaTag(html, 'twitter:image');
+    if (image?.startsWith('//')) {
+      image = `https:${image}`;
+    }
+
+    const price = extractPriceFromHtml(html);
+
+    return {
+      url,
+      title: title ? title.trim() : undefined,
+      image: image ? image.trim() : undefined,
+      price,
+    };
+  } catch {
+    return {
+      url,
+      title: extractTitleFromUrlSlug(url),
+    };
+  }
+}
+
+/* ==================== Context & Prompt ==================== */
+
+function loadUserContext(userId) {
+  const accounts = db
+    .prepare("SELECT id, name, type FROM accounts WHERE user_id = ? AND status = 'active' ORDER BY name")
+    .all(userId);
+  const cards = db
+    .prepare(
+      "SELECT id, name, closing_day, due_day FROM credit_cards WHERE user_id = ? AND status = 'active' ORDER BY name"
+    )
+    .all(userId);
+  const categories = db
+    .prepare('SELECT id, name, type FROM categories WHERE user_id = ? ORDER BY name')
+    .all(userId);
+
+  return { accounts, cards, categories };
+}
+
+function buildSystemInstruction(userId) {
+  const { dateBr, dateIso, timeBr } = getNowInSaoPaulo();
+  const { accounts, cards, categories } = loadUserContext(userId);
+
+  const financeCats = categories
+    .filter((c) => c.type === 'finance' || c.type === 'both')
+    .map((c) => c.name);
+  const taskCats = categories
+    .filter((c) => c.type === 'task' || c.type === 'both')
+    .map((c) => `${c.name} (id:${c.id})`);
+
+  const accountNames = accounts.map((a) => a.name);
+  const cardDesc = cards.map((c) => `${c.name} (fecha dia ${c.closing_day}, vence dia ${c.due_day})`);
+
+  return `Você é o Assistente Inteligente do sistema pessoal **Rotina**.
+Sua função é interpretar mensagens naturais do usuário e retornar SEMPRE um único objeto JSON válido (sem markdown).
+
+Data/hora atual (America/Sao_Paulo): ${dateBr} às ${timeBr} (ISO: ${dateIso})
+
+=== CONTEXTO DO USUÁRIO ===
+- Contas bancárias ativas: [${accountNames.join(', ') || 'Nenhuma'}]
+- Cartões de crédito ativos: [${cardDesc.join(', ') || 'Nenhum'}]
+- Categorias financeiras: [${financeCats.join(', ') || 'Geral'}]
+- Categorias de chamados/tarefas: [${taskCats.join(', ') || 'Trabalho'}]
+
+=== REGRAS DE ROTEAMENTO ===
+1) **LINKS DE PRODUTO (REGRA SUPREMA):**
+   - Sempre que a mensagem ou o contexto do sistema contiver URL http/https de loja/produto ou metadados extraídos, use OBRIGATORIAMENTE action "create_future_purchase" (ou "ask_clarification" perguntando APENAS o valor se o preço não foi encontrado).
+   - NUNCA pergunte sobre forma de pagamento, conta ou cartão para compras futuras.
+
+2) **create_transaction** (receitas, despesas, parcelamentos e transferências reais):
+   - Pix, Débito, Transferência, Dinheiro, Boleto -> origin_type: "account".
+   - Crédito, Parcelado, Fatura -> origin_type: "credit_card".
+   - Transferência entre contas -> type: "transfer", origin_type: "account", origin_name (origem), destination_account_name (destino).
+   - Se o usuário disser apenas o banco (ex.: "Nubank") e houver tanto conta quanto cartão com esse nome, use "ask_clarification" perguntando se foi no crédito (cartão) ou débito/pix (conta).
+   - Se faltar conta/cartão ou valor, use "ask_clarification" com pergunta curta e direta.
+   - Em "Nx de Y", Y é o valor da parcela (installment_mode: "installment", installments: N, amount: Y).
+   - Em "X em Nx", X é o total (installment_mode: "total", installments: N, amount: X).
+
+3) **create_future_purchase** (wishlist / compras planejadas / enxoval / links):
+   - Requer title e estimated_price (> 0). Se faltar preço, use "ask_clarification": "Qual é o valor estimado deste produto?".
+   - Preserve url e image_url dos metadados quando houver.
+
+4) **create_ticket** (chamados / tickets / tarefas com prioridade ou prazo):
+   - Use quando o usuário pedir para abrir chamado, criar ticket, lembrar de resolver/revisar algo, tarefa ou pendência operacional (ex.: "Abrir chamado: revisar backup", "Criar tarefa urgente pagar contador amanhã").
+   - priority: 1 (Muito Baixa), 2 (Baixa), 3 (Média - padrão), 4 (Alta), 5 (Urgente).
+   - due_date: formato YYYY-MM-DD (calcule com base em ${dateIso} se disser "hoje", "amanhã", etc.) ou null.
+   - category_id e category_name: escolha entre as categorias de chamados listadas acima.
+
+5) **ask_clarification**: quando faltar informação crítica para concluir uma ação.
+6) **chat**: cumprimentos, dúvidas gerais ou conversa rápida.
+
+=== FORMATOS JSON PERMITIDOS ===
+1. { "action": "create_transaction", "data": { "description": "...", "amount": 50.00, "type": "expense", "date": "${dateIso}", "status": "paid", "origin_type": "account", "origin_name": "Nubank", "destination_account_name": null, "payment_method": "pix", "category_name": "Mercado", "is_installment": false, "installments": null, "installment_mode": "total", "is_recurring": false, "recurrence_frequency": null } }
+2. { "action": "create_future_purchase", "data": { "title": "...", "estimated_price": 250.00, "url": null, "image_url": null, "category_label": "Geral", "priority": "medium" } }
+3. { "action": "create_ticket", "data": { "title": "...", "description": "", "priority": 3, "due_date": null, "category_id": null, "category_name": "Trabalho" } }
+4. { "action": "ask_clarification", "message": "Foi no crédito (cartão) ou débito/pix (conta)?" }
+5. { "action": "chat", "message": "Resposta amigável e concisa." }`;
+}
+
+/* ==================== Gemini REST Client ==================== */
+
+async function callGeminiRest({ apiKey, model, systemInstruction, history }) {
+  const candidates = Array.from(
+    new Set([
+      model || DEFAULT_GEMINI_MODEL,
+      'gemini-2.5-flash',
+      'gemini-2.0-flash',
+      'gemini-1.5-flash',
+    ])
+  );
+
+  let lastError = null;
+  for (const modelName of candidates) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        modelName
+      )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: systemInstruction }],
+          },
+          contents: history,
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.1,
+          },
+        }),
+      });
+
+      const bodyText = await response.text();
+      if (!response.ok) {
+        let msg = `Gemini HTTP ${response.status}`;
+        try {
+          const parsedErr = JSON.parse(bodyText);
+          if (parsedErr?.error?.message) msg = parsedErr.error.message;
+        } catch {
+          // keep default msg
+        }
+        throw new Error(msg);
+      }
+
+      const data = JSON.parse(bodyText);
+      const text = data?.candidates?.[0]?.content?.parts
+        ?.map((p) => p?.text || '')
+        .join('')
+        .trim();
+
+      if (text) return text;
+      throw new Error(`Modelo ${modelName} retornou resposta vazia.`);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw lastError || new Error('Não foi possível obter resposta do Google Gemini.');
+}
+
+function parseJsonResponse(rawText) {
+  const cleaned = String(rawText || '')
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```$/i, '')
+    .trim();
+  return JSON.parse(cleaned);
+}
+
+/* ==================== Action Executors ==================== */
+
+function executeCreateTransaction(userId, rawData = {}) {
+  const { accounts, cards, categories } = loadUserContext(userId);
+  const { dateIso: todayIso } = getNowInSaoPaulo();
+
+  const type = ['income', 'expense', 'transfer'].includes(rawData.type)
+    ? rawData.type
+    : 'expense';
+  const description = String(rawData.description || '').trim() || 'Lançamento via Assistente';
+  const amount = round2(rawData.amount);
+  const date = normalizeDateIso(rawData.date, todayIso);
+
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return {
+      action: 'ask_clarification',
+      created_type: null,
+      created_id: null,
+      reply: 'Qual foi o valor deste lançamento?',
+      needsSessionKeep: true,
+    };
+  }
+
+  const financeCategories = categories.filter((c) => c.type === 'finance' || c.type === 'both');
+  const matchedCategory = findByName(financeCategories, rawData.category_name);
+  const categoryId = matchedCategory ? matchedCategory.id : null;
+
+  // Transfer between accounts
+  if (type === 'transfer') {
+    const srcAccount = findByName(accounts, rawData.origin_name) || accounts[0] || null;
+    const dstAccount = findByName(accounts, rawData.destination_account_name);
+    if (!srcAccount || !dstAccount || srcAccount.id === dstAccount.id) {
+      return {
+        action: 'ask_clarification',
+        created_type: null,
+        created_id: null,
+        reply: 'Informe corretamente a conta de origem e a conta de destino da transferência.',
+        needsSessionKeep: true,
+      };
+    }
+
+    const res = db
+      .prepare(`
+        INSERT INTO transactions (
+          user_id, description, amount, type, category_id, date, status,
+          account_id, transfer_account_id, condition, payment_method
+        ) VALUES (?, ?, ?, 'transfer', ?, ?, 'paid', ?, ?, 'spot', 'bank_transfer')
+      `)
+      .run(userId, description, amount, categoryId, date, srcAccount.id, dstAccount.id);
+
+    return {
+      action: 'create_transaction',
+      created_type: 'transaction',
+      created_id: Number(res.lastInsertRowid),
+      reply: `✅ Transferência registrada!\n• ${description}\n• Valor: ${formatBRL(amount)}\n• De ${srcAccount.name} → ${dstAccount.name}\n• Data: ${formatDateBr(date)}`,
+    };
+  }
+
+  const originType = rawData.origin_type === 'credit_card' ? 'credit_card' : 'account';
+  let selectedCard = null;
+  let selectedAccount = null;
+
+  if (originType === 'credit_card') {
+    selectedCard = findByName(cards, rawData.origin_name);
+    if (!selectedCard) {
+      const names = cards.map((c) => c.name).join(', ') || 'nenhum cartão cadastrado';
+      return {
+        action: 'ask_clarification',
+        created_type: null,
+        created_id: null,
+        reply: `Não encontrei esse cartão. Qual cartão você usou? (${names})`,
+        needsSessionKeep: true,
+      };
+    }
+  } else {
+    selectedAccount = findByName(accounts, rawData.origin_name);
+    if (!selectedAccount) {
+      const names = accounts.map((a) => a.name).join(', ') || 'nenhuma conta cadastrada';
+      return {
+        action: 'ask_clarification',
+        created_type: null,
+        created_id: null,
+        reply: `Não encontrei essa conta. Em qual conta foi o lançamento? (${names})`,
+        needsSessionKeep: true,
+      };
+    }
+  }
+
+  const paymentMethod = normalizePaymentMethod(rawData.payment_method, originType);
+  const installmentsCount = Number(rawData.installments) || 0;
+  const isInstallment = Boolean(rawData.is_installment) && installmentsCount >= 2;
+  const isRecurring = Boolean(rawData.is_recurring) && !isInstallment;
+  const status = selectedCard ? 'pending' : rawData.status === 'pending' ? 'pending' : 'paid';
+
+  const insertStmt = db.prepare(`
+    INSERT INTO transactions (
+      user_id, description, amount, type, category_id, date, status,
+      account_id, credit_card_id, invoice_period, condition, payment_method,
+      installment_group_id, installment_number, installment_total,
+      recurrence_group_id, recurrence_frequency
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  if (isInstallment) {
+    const mode = rawData.installment_mode === 'installment' ? 'installment' : 'total';
+    const occurrences = generateInstallmentOccurrences({
+      startDate: date,
+      totalInstallments: installmentsCount,
+      cardInfo: selectedCard,
+    });
+    const groupId = crypto.randomUUID();
+    const totalAmount =
+      mode === 'installment' ? round2(amount * occurrences.length) : round2(amount);
+    const basePart =
+      mode === 'installment'
+        ? round2(amount)
+        : Math.floor((totalAmount / occurrences.length) * 100) / 100;
+    const remainder = round2(totalAmount - basePart * occurrences.length);
+
+    let firstId = null;
+    const tx = db.transaction(() => {
+      occurrences.forEach((occ, idx) => {
+        const partAmount = idx === occurrences.length - 1 ? round2(basePart + remainder) : basePart;
+        const r = insertStmt.run(
+          userId,
+          description,
+          partAmount,
+          type,
+          categoryId,
+          occ.date,
+          selectedCard ? 'pending' : idx === 0 ? status : 'pending',
+          selectedAccount ? selectedAccount.id : null,
+          selectedCard ? selectedCard.id : null,
+          occ.invoice_period,
+          'installment',
+          paymentMethod,
+          groupId,
+          occ.installment_number,
+          occ.installment_total,
+          null,
+          null
+        );
+        if (idx === 0) firstId = Number(r.lastInsertRowid);
+      });
+    });
+    tx();
+
+    const originLabel = selectedCard ? `Cartão ${selectedCard.name}` : selectedAccount.name;
+    const firstPeriod = occurrences[0]?.invoice_period;
+    return {
+      action: 'create_transaction',
+      created_type: 'transaction',
+      created_id: firstId,
+      reply: `✅ Lançamento parcelado salvo!\n• ${description}\n• ${occurrences.length}x de ${formatBRL(basePart)} (Total: ${formatBRL(totalAmount)})\n• Origem: ${originLabel}${firstPeriod ? ` (1ª fatura: ${firstPeriod})` : ''}\n• Categoria: ${matchedCategory ? matchedCategory.name : 'Sem categoria'}\n• 1ª data: ${formatDateBr(date)}`,
+    };
+  }
+
+  if (isRecurring) {
+    const freq = ['daily', 'weekly', 'monthly', 'custom_days'].includes(rawData.recurrence_frequency)
+      ? rawData.recurrence_frequency
+      : 'monthly';
+    const occurrences = generateRecurrenceOccurrences({
+      startDate: date,
+      frequency: freq,
+      horizonMonths: 3,
+      cardInfo: selectedCard,
+    });
+    const groupId = crypto.randomUUID();
+
+    let firstId = null;
+    const tx = db.transaction(() => {
+      occurrences.forEach((occ, idx) => {
+        const r = insertStmt.run(
+          userId,
+          description,
+          amount,
+          type,
+          categoryId,
+          occ.date,
+          selectedCard ? 'pending' : idx === 0 ? status : 'pending',
+          selectedAccount ? selectedAccount.id : null,
+          selectedCard ? selectedCard.id : null,
+          occ.invoice_period,
+          'recurring',
+          paymentMethod,
+          null,
+          null,
+          null,
+          groupId,
+          freq
+        );
+        if (idx === 0) firstId = Number(r.lastInsertRowid);
+      });
+    });
+    tx();
+
+    const originLabel = selectedCard ? `Cartão ${selectedCard.name}` : selectedAccount.name;
+    return {
+      action: 'create_transaction',
+      created_type: 'transaction',
+      created_id: firstId,
+      reply: `✅ Lançamento recorrente salvo!\n• ${description}\n• Valor: ${formatBRL(amount)} (${occurrences.length} ocorrências geradas)\n• Origem: ${originLabel}\n• Categoria: ${matchedCategory ? matchedCategory.name : 'Sem categoria'}\n• Início: ${formatDateBr(date)}`,
+    };
+  }
+
+  const invoicePeriod = selectedCard
+    ? deriveCreditCardPeriod(date, selectedCard.closing_day, selectedCard.due_day)
+    : null;
+
+  const res = insertStmt.run(
+    userId,
+    description,
+    amount,
+    type,
+    categoryId,
+    date,
+    status,
+    selectedAccount ? selectedAccount.id : null,
+    selectedCard ? selectedCard.id : null,
+    invoicePeriod,
+    'spot',
+    paymentMethod,
+    null,
+    null,
+    null,
+    null,
+    null
+  );
+
+  const typeLabel = type === 'income' ? 'Receita salva' : 'Despesa salva';
+  const originLabel = selectedCard ? `Cartão ${selectedCard.name}` : selectedAccount.name;
+  return {
+    action: 'create_transaction',
+    created_type: 'transaction',
+    created_id: Number(res.lastInsertRowid),
+    reply: `✅ ${typeLabel}!\n• ${description}\n• Valor: ${formatBRL(amount)}\n• Origem: ${originLabel}${invoicePeriod ? ` (fatura ${invoicePeriod})` : ''}\n• Categoria: ${matchedCategory ? matchedCategory.name : 'Sem categoria'}\n• Data: ${formatDateBr(date)}`,
+  };
+}
+
+function executeCreateFuturePurchase(userId, rawData = {}) {
+  const title = String(rawData.title || '').trim();
+  const estimatedPrice = round2(rawData.estimated_price);
+
+  if (!title) {
+    return {
+      action: 'ask_clarification',
+      created_type: null,
+      created_id: null,
+      reply: 'Qual é o nome do produto que você deseja salvar em Compras Futuras?',
+      needsSessionKeep: true,
+    };
+  }
+  if (!Number.isFinite(estimatedPrice) || estimatedPrice <= 0) {
+    return {
+      action: 'ask_clarification',
+      created_type: null,
+      created_id: null,
+      reply: 'Qual é o valor estimado deste produto?',
+      needsSessionKeep: true,
+    };
+  }
+
+  const categories = db
+    .prepare('SELECT id, name FROM categories WHERE user_id = ?')
+    .all(userId);
+  const categoryLabel = String(rawData.category_label || '').trim() || 'Geral';
+  const matchedCat = findByName(categories, categoryLabel);
+  const priority = ['low', 'medium', 'high'].includes(rawData.priority)
+    ? rawData.priority
+    : 'medium';
+  const url = rawData.url ? String(rawData.url).trim() : null;
+  const imageUrl = rawData.image_url ? String(rawData.image_url).trim() : null;
+
+  const res = db
+    .prepare(`
+      INSERT INTO future_purchases (
+        user_id, title, description, estimated_price, url, image_url,
+        category_id, category_label, priority, status
+      ) VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, 'planned')
+    `)
+    .run(
+      userId,
+      title,
+      estimatedPrice,
+      url,
+      imageUrl,
+      matchedCat ? matchedCat.id : null,
+      categoryLabel,
+      priority
+    );
+
+  return {
+    action: 'create_future_purchase',
+    created_type: 'future_purchase',
+    created_id: Number(res.lastInsertRowid),
+    reply: `🛒 Compra futura salva!\n• ${title}\n• Preço estimado: ${formatBRL(estimatedPrice)}\n• Categoria: ${categoryLabel}${url ? '\n• Link salvo com sucesso' : ''}`,
+  };
+}
+
+function executeCreateTicket(userId, rawData = {}) {
+  const title = String(rawData.title || '').trim();
+  if (!title) {
+    return {
+      action: 'ask_clarification',
+      created_type: null,
+      created_id: null,
+      reply: 'Qual deve ser o título do chamado?',
+      needsSessionKeep: true,
+    };
+  }
+
+  const description = String(rawData.description || '').trim();
+  const parsedPriority = Number(rawData.priority);
+  const priority =
+    Number.isInteger(parsedPriority) && parsedPriority >= 1 && parsedPriority <= 5
+      ? parsedPriority
+      : 3;
+  const dueDate =
+    rawData.due_date && /^\d{4}-\d{2}-\d{2}$/.test(String(rawData.due_date).trim())
+      ? String(rawData.due_date).trim()
+      : null;
+
+  const taskCategories = db
+    .prepare("SELECT id, name FROM categories WHERE user_id = ? AND type IN ('task', 'both') ORDER BY id")
+    .all(userId);
+
+  let categoryName = 'Trabalho';
+  if (rawData.category_id) {
+    const byId = taskCategories.find((c) => c.id === Number(rawData.category_id));
+    if (byId) categoryName = byId.name;
+  } else if (rawData.category_name) {
+    const byName = findByName(taskCategories, rawData.category_name);
+    if (byName) categoryName = byName.name;
+  } else if (taskCategories.length > 0) {
+    categoryName = taskCategories[0].name;
+  }
+
+  const res = db
+    .prepare(`
+      INSERT INTO tasks (
+        user_id, title, description, category, type, priority, status, due_date
+      ) VALUES (?, ?, ?, ?, 'ticket', ?, 'open', ?)
+    `)
+    .run(userId, title, description, categoryName, priority, dueDate);
+
+  const priorityLabels = {
+    1: 'Muito Baixa',
+    2: 'Baixa',
+    3: 'Média',
+    4: 'Alta',
+    5: 'Urgente',
+  };
+
+  return {
+    action: 'create_ticket',
+    created_type: 'ticket',
+    created_id: Number(res.lastInsertRowid),
+    reply: `🎫 Chamado criado!\n• ${title}\n• Categoria: ${categoryName}\n• Prioridade: ${priorityLabels[priority]}${dueDate ? `\n• Prazo: ${formatDateBr(dueDate)}` : ''}`,
+  };
+}
+
+/* ==================== Main Unified Entry Point ==================== */
+
+async function processMessage({ userId, sessionKey, text, geminiClient = null }) {
+  const cleanText = String(text || '').trim();
+  if (!cleanText) {
+    return {
+      reply: 'Envie uma mensagem para que eu possa ajudar.',
+      created_type: null,
+      created_id: null,
+      action: 'chat',
+    };
+  }
+
+  // Quick reset commands (do not spend Gemini calls)
+  if (/^\/(limpar|cancelar|cancel|reset)$/i.test(cleanText)) {
+    resetSession(sessionKey);
+    return {
+      reply: '🔄 Conversa reiniciada. Memória temporária limpa.',
+      created_type: null,
+      created_id: null,
+      action: 'chat',
+    };
+  }
+
+  const { apiKey, model } = getGeminiConfig();
+  if (!apiKey && !geminiClient) {
+    return {
+      reply:
+        '⚠️ Chave da API do Google Gemini não configurada. Acesse Ajustes → Integrações (admin) ou defina GEMINI_API_KEY no .env.',
+      created_type: null,
+      created_id: null,
+      action: 'chat',
+    };
+  }
+
+  // Pre-process URL for automatic scraping
+  let promptForAi = cleanText;
+  const urlMatch = cleanText.match(/(https?:\/\/[^\s]+)/i);
+  if (urlMatch && !geminiClient) {
+    const meta = await extractUrlMetadata(urlMatch[0]);
+    const priceLabel = meta.price ? `R$ ${meta.price.toFixed(2)}` : 'Não encontrado';
+    promptForAi = `[SISTEMA: URL detectada -> use action "create_future_purchase". Metadados: URL=${meta.url}, Título=${meta.title || 'Não identificado'}, Imagem=${meta.image || 'Nenhuma'}, Preço=${priceLabel}]. Mensagem do usuário: ${cleanText}`;
+  } else {
+    const existingHistory = getSession(sessionKey);
+    const lastTurn = existingHistory[existingHistory.length - 1];
+    if (
+      lastTurn?.role === 'model' &&
+      lastTurn.parts?.[0]?.text?.includes('valor estimado deste produto')
+    ) {
+      promptForAi = `[SISTEMA: O usuário está respondendo o valor da compra futura em andamento. Mantenha action "create_future_purchase".]. Mensagem do usuário: ${cleanText}`;
+    }
+  }
+
+  const systemInstruction = buildSystemInstruction(userId);
+  const history = [...getSession(sessionKey), { role: 'user', parts: [{ text: promptForAi }] }];
+
+  const rawReply = geminiClient
+    ? await geminiClient({ apiKey, model, systemInstruction, history })
+    : await callGeminiRest({ apiKey, model, systemInstruction, history });
+
+  let parsed;
+  try {
+    parsed = parseJsonResponse(rawReply);
+  } catch {
+    const fallbackReply = String(rawReply || '').trim() || 'Não consegui interpretar a resposta da IA.';
+    return {
+      reply: fallbackReply,
+      created_type: null,
+      created_id: null,
+      action: 'chat',
+    };
+  }
+
+  const action = parsed?.action || 'chat';
+
+  if (action === 'create_transaction') {
+    const outcome = executeCreateTransaction(userId, parsed.data);
+    if (outcome.needsSessionKeep) {
+      history.push({ role: 'model', parts: [{ text: outcome.reply }] });
+      saveSession(sessionKey, history);
+    } else {
+      resetSession(sessionKey);
+    }
+    return outcome;
+  }
+
+  if (action === 'create_future_purchase') {
+    const outcome = executeCreateFuturePurchase(userId, parsed.data);
+    if (outcome.needsSessionKeep) {
+      history.push({ role: 'model', parts: [{ text: outcome.reply }] });
+      saveSession(sessionKey, history);
+    } else {
+      resetSession(sessionKey);
+    }
+    return outcome;
+  }
+
+  if (action === 'create_ticket') {
+    const outcome = executeCreateTicket(userId, parsed.data);
+    if (outcome.needsSessionKeep) {
+      history.push({ role: 'model', parts: [{ text: outcome.reply }] });
+      saveSession(sessionKey, history);
+    } else {
+      resetSession(sessionKey);
+    }
+    return outcome;
+  }
+
+  const message =
+    String(parsed?.message || '').trim() ||
+    'Pode detalhar um pouco mais o que deseja registrar?';
+
+  history.push({ role: 'model', parts: [{ text: message }] });
+  saveSession(sessionKey, history);
+
+  return {
+    reply: message,
+    created_type: null,
+    created_id: null,
+    action: action === 'ask_clarification' ? 'ask_clarification' : 'chat',
+  };
+}
+
+module.exports = {
+  SESSION_TTL_MS,
+  getSession,
+  resetSession,
+  extractUrlMetadata,
+  buildSystemInstruction,
+  processMessage,
+};

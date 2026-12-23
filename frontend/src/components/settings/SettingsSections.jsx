@@ -896,7 +896,11 @@ export function ApiTokensForm() {
 export function IntegrationsConfigForms() {
   const [botToken, setBotToken] = useState('');
   const [allowedChatId, setAllowedChatId] = useState('');
+  const [telegramUserId, setTelegramUserId] = useState('');
+  const [availableUsers, setAvailableUsers] = useState([]);
+  const [telegramRunning, setTelegramRunning] = useState(false);
   const [geminiKey, setGeminiKey] = useState('');
+  const [geminiModel, setGeminiModel] = useState('gemini-2.5-flash');
   const [showToken, setShowToken] = useState(false);
   const [showChatId, setShowChatId] = useState(false);
   const [showGemini, setShowGemini] = useState(false);
@@ -914,7 +918,11 @@ export function IntegrationsConfigForms() {
         if (!res) return;
         setBotToken(res.telegramBotToken || '');
         setAllowedChatId(res.telegramAllowedChatId || '');
+        setTelegramUserId(res.telegramUserId ? String(res.telegramUserId) : '');
+        setAvailableUsers(Array.isArray(res.users) ? res.users : []);
+        setTelegramRunning(Boolean(res.telegramBotRunning));
         setGeminiKey(res.geminiApiKey || '');
+        setGeminiModel(res.geminiModel || 'gemini-2.5-flash');
       })
       .catch((err) => setError(err.message || 'Erro ao carregar integrações.'))
       .finally(() => setLoading(false));
@@ -928,10 +936,17 @@ export function IntegrationsConfigForms() {
       const res = await api.updateIntegrationsConfig({
         telegramBotToken: botToken,
         telegramAllowedChatId: allowedChatId,
+        telegramUserId: telegramUserId ? Number(telegramUserId) : null,
       });
       setBotToken(res.telegramBotToken || '');
       setAllowedChatId(res.telegramAllowedChatId || '');
-      setTgMsg('Credenciais do Telegram salvas em ./data/config.json.');
+      setTelegramUserId(res.telegramUserId ? String(res.telegramUserId) : '');
+      setTelegramRunning(Boolean(res.telegramBotRunning));
+      setTgMsg(
+        res.telegramBotRunning
+          ? 'Credenciais salvas e bot do Telegram recarregado (ativo).'
+          : 'Credenciais salvas em ./data/config.json (bot inativo sem token).'
+      );
     } catch (err) {
       setError(err.message || 'Erro ao salvar credenciais do Telegram.');
     } finally {
@@ -944,9 +959,13 @@ export function IntegrationsConfigForms() {
       setSavingGemini(true);
       setGmMsg('');
       setError('');
-      const res = await api.updateIntegrationsConfig({ geminiApiKey: geminiKey });
+      const res = await api.updateIntegrationsConfig({
+        geminiApiKey: geminiKey,
+        geminiModel: geminiModel.trim() || 'gemini-2.5-flash',
+      });
       setGeminiKey(res.geminiApiKey || '');
-      setGmMsg('Chave do Google Gemini salva em ./data/config.json.');
+      setGeminiModel(res.geminiModel || 'gemini-2.5-flash');
+      setGmMsg('Configuração do Google Gemini salva em ./data/config.json.');
     } catch (err) {
       setError(err.message || 'Erro ao salvar token do Gemini.');
     } finally {
@@ -1057,6 +1076,31 @@ export function IntegrationsConfigForms() {
             </div>
           </div>
 
+          <div className="space-y-1.5">
+            <Label htmlFor="telegram_user_id" className="text-xs">
+              Usuário do Rotina vinculado ao Bot
+            </Label>
+            <select
+              id="telegram_user_id"
+              value={telegramUserId}
+              onChange={(e) => setTelegramUserId(e.target.value)}
+              className="flex h-9 w-full rounded-lg border border-red-500/30 bg-white px-3 text-sm text-slate-900 outline-none focus:border-indigo-500 dark:bg-slate-950 dark:text-slate-100"
+            >
+              <option value="">Automático (primeiro usuário cadastrado)</option>
+              {availableUsers.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name} ({u.email})
+                </option>
+              ))}
+            </select>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Status atual do bot:{' '}
+              <strong className={telegramRunning ? 'text-emerald-600 dark:text-emerald-400' : ''}>
+                {telegramRunning ? 'Ativo (long-polling)' : 'Inativo'}
+              </strong>
+            </p>
+          </div>
+
           {tgMsg && <p className="text-xs text-emerald-600 dark:text-emerald-400">{tgMsg}</p>}
 
           <div className="flex justify-end pt-1">
@@ -1131,6 +1175,20 @@ export function IntegrationsConfigForms() {
               </a>
               .
             </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="gemini_model" className="text-xs">
+              Modelo Gemini (<code className="text-xs">GEMINI_MODEL</code>)
+            </Label>
+            <Input
+              id="gemini_model"
+              value={geminiModel}
+              onChange={(e) => setGeminiModel(e.target.value)}
+              placeholder="gemini-2.5-flash"
+              autoComplete="off"
+              className="max-w-xs border-red-500/30"
+            />
           </div>
 
           {gmMsg && <p className="text-xs text-emerald-600 dark:text-emerald-400">{gmMsg}</p>}

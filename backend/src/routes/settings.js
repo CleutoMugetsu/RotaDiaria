@@ -1,31 +1,13 @@
 const crypto = require('crypto');
-const fs = require('fs');
-const path = require('path');
 const express = require('express');
-const { db, dbPath } = require('../db');
+const { db } = require('../db');
+const { DEFAULT_GEMINI_MODEL, readAppConfig, writeAppConfig } = require('../lib/appConfig');
+const { reloadTelegramBot, getTelegramBotStatus } = require('../lib/telegramBot');
 const { hashApiToken, requireAdmin } = require('../middleware/auth');
 
 const router = express.Router();
 
-const CONFIG_PATH = path.join(path.dirname(dbPath), 'config.json');
 const MASK_PREFIX = '••••';
-
-function readConfigFile() {
-  try {
-    if (!fs.existsSync(CONFIG_PATH)) return {};
-    const raw = fs.readFileSync(CONFIG_PATH, 'utf8');
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function writeConfigFile(data) {
-  const dir = path.dirname(CONFIG_PATH);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(CONFIG_PATH, JSON.stringify(data, null, 2), { mode: 0o600 });
-}
 
 function maskSecret(val) {
   if (!val || typeof val !== 'string') return '';
@@ -115,24 +97,40 @@ router.delete('/api-tokens/:id', (req, res) => {
 
 // GET /api/settings/integrations
 router.get('/integrations', requireAdmin, (_req, res) => {
-  const cfg = readConfigFile();
+  const cfg = readAppConfig();
   const telegramBotToken = typeof cfg.telegramBotToken === 'string' ? cfg.telegramBotToken : '';
   const telegramAllowedChatId =
     typeof cfg.telegramAllowedChatId === 'string' ? cfg.telegramAllowedChatId : '';
+  const telegramUserId =
+    Number.isInteger(Number(cfg.telegramUserId)) && Number(cfg.telegramUserId) > 0
+      ? Number(cfg.telegramUserId)
+      : null;
   const geminiApiKey = typeof cfg.geminiApiKey === 'string' ? cfg.geminiApiKey : '';
+  const geminiModel =
+    typeof cfg.geminiModel === 'string' && cfg.geminiModel.trim()
+      ? cfg.geminiModel.trim()
+      : DEFAULT_GEMINI_MODEL;
+
+  const users = db
+    .prepare('SELECT id, name, email FROM users ORDER BY name ASC, id ASC')
+    .all();
 
   return res.json({
     telegramBotToken: maskSecret(telegramBotToken),
     telegramAllowedChatId,
+    telegramUserId,
+    telegramBotRunning: getTelegramBotStatus().running,
     geminiApiKey: maskSecret(geminiApiKey),
+    geminiModel,
     hasTelegramToken: Boolean(telegramBotToken.trim()),
     hasGeminiKey: Boolean(geminiApiKey.trim()),
+    users,
   });
 });
 
 // PUT /api/settings/integrations
-router.put('/integrations', requireAdmin, (req, res) => {
-  const current = readConfigFile();
+router.put('/integrations', requireAdmin, async (req, res) => {
+  const current = readAppConfig();
   const next = { ...current };
 
   if (req.body?.telegramBotToken !== undefined) {
@@ -146,6 +144,23 @@ router.put('/integrations', requireAdmin, (req, res) => {
     next.telegramAllowedChatId = String(req.body.telegramAllowedChatId ?? '').trim();
   }
 
+  if (req.body?.telegramUserId !== undefined) {
+    const rawId = req.body.telegramUserId;
+    if (rawId === null || rawId === '') {
+      next.telegramUserId = null;
+    } else {
+      const uid = Number(rawId);
+      if (!Number.isInteger(uid) || uid <= 0) {
+        return res.status(400).json({ error: 'Usuário vinculado ao Telegram inválido.' });
+      }
+      const exists = db.prepare('SELECT id FROM users WHERE id = ?').get(uid);
+      if (!exists) {
+        return res.status(404).json({ error: 'Usuário selecionado não encontrado.' });
+      }
+      next.telegramUserId = uid;
+    }
+  }
+
   if (req.body?.geminiApiKey !== undefined) {
     const val = String(req.body.geminiApiKey ?? '').trim();
     if (!isMaskedValue(val)) {
@@ -153,17 +168,40 @@ router.put('/integrations', requireAdmin, (req, res) => {
     }
   }
 
+  if (req.body?.geminiModel !== undefined) {
+    const model = String(req.body.geminiModel ?? '').trim();
+    next.geminiModel = model || DEFAULT_GEMINI_MODEL;
+  }
+
   try {
-    writeConfigFile(next);
+    writeAppConfig(next);
   } catch (err) {
     return res.status(500).json({ error: `Falha ao salvar config.json: ${err.message}` });
+  }
+
+  let telegramBotRunning = false;
+  if (
+    req.body?.telegramBotToken !== undefined ||
+    req.body?.telegramAllowedChatId !== undefined ||
+    req.body?.telegramUserId !== undefined
+  ) {
+    try {
+      telegramBotRunning = await reloadTelegramBot();
+    } catch {
+      telegramBotRunning = false;
+    }
+  } else {
+    telegramBotRunning = getTelegramBotStatus().running;
   }
 
   return res.json({
     message: 'Configurações de integração salvas em ./data/config.json.',
     telegramBotToken: maskSecret(next.telegramBotToken || ''),
     telegramAllowedChatId: next.telegramAllowedChatId || '',
+    telegramUserId: next.telegramUserId ?? null,
+    telegramBotRunning,
     geminiApiKey: maskSecret(next.geminiApiKey || ''),
+    geminiModel: next.geminiModel || DEFAULT_GEMINI_MODEL,
     hasTelegramToken: Boolean((next.telegramBotToken || '').trim()),
     hasGeminiKey: Boolean((next.geminiApiKey || '').trim()),
   });
