@@ -921,7 +921,7 @@ function buildPriceComparatorQuery(query) {
 }
 
 const NEWS_INTENT_REGEX =
-  /\b(not[ií]cias?|hoje|recentes?|aconteceu|últim[ao]s?|ultim[ao]s?|agora|atualidades?|novidades?|lan[cç]amento)\b/i;
+  /\b(not[ií]cias?|manchetes?|[uú]ltimas\s+not[ií]cias|o\s+que\s+aconteceu\s+hoje|aconteceu\s+hoje|notici[aá]rio)\b/i;
 
 const IT_INTENT_REGEX =
   /\b(c[oó]digo|programa[cç][aã]o|javascript|typescript|node\.?js|react|python|docker|linux|sql|sqlite|postgres|api|rest|http|erro|bug|stack|github|git|npm|vite|tailwind|css|html|json|bash|powershell|servidor)\b/i;
@@ -1232,16 +1232,13 @@ async function searchSearxng(query, maxResults = 6, options = {}) {
     : [];
 
   const isNews = !priceIntent && isNewsSearchQuery(query);
-  const isIt = !priceIntent && !isNews && isItSearchQuery(query);
 
   const attemptPlans = isNews
     ? [
         { categories: 'news', time_range: 'day' },
         { categories: 'general', time_range: null },
       ]
-    : isIt
-      ? [{ categories: 'it', time_range: null }]
-      : [{ categories: 'general', time_range: null }];
+    : [{ categories: 'general', time_range: null }];
 
   const fetchImpl = options?.fetchImpl || fetchWithTimeout;
 
