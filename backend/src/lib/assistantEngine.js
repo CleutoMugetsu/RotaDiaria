@@ -1,6 +1,11 @@
 const crypto = require('crypto');
 const { db } = require('../db');
-const { getGeminiConfig, readAppConfig, DEFAULT_GEMINI_MODEL } = require('./appConfig');
+const {
+  getGeminiConfig,
+  getSearxngConfig,
+  readAppConfig,
+  DEFAULT_GEMINI_MODEL,
+} = require('./appConfig');
 const { deriveCreditCardPeriod } = require('./cardPeriod');
 const {
   generateInstallmentOccurrences,
@@ -902,7 +907,7 @@ function extractProductTermForPriceSearch(query) {
 
 function buildPriceDealsQuery(query) {
   const term = extractProductTermForPriceSearch(query);
-  return `${term} preço R$ (site:promobit.com.br OR site:pelando.com.br OR site:zoom.com.br)`;
+  return `${term} preço R$ (site:promobit.com.br/oferta OR site:pelando.com.br OR site:zoom.com.br)`;
 }
 
 function buildPriceComparatorQuery(query) {
@@ -910,62 +915,138 @@ function buildPriceComparatorQuery(query) {
     .replace(/\b(quanto\s+(?:custa|t[aá]|est[aá])|qual\s+(?:[eé]\s+)?(?:o\s+)?(?:pre[cç]o|valor)\s*(?:d[eoa]|do|da)?)\b/gi, '')
     .replace(/\s+/g, ' ')
     .trim();
-  return `${core || query} preço R$ (Zoom OR Buscapé OR Promobit OR Mercado Livre)`;
+  return `${core || query} preço R$ (Zoom OR Buscapé OR Promobit OR Pelando)`;
 }
 
-async function searchMercadoLivre(query, limit = 5) {
-  const term = extractProductTermForPriceSearch(query);
-  if (!term) return [];
+const NEWS_INTENT_REGEX =
+  /\b(not[ií]cias?|hoje|recentes?|aconteceu|últim[ao]s?|ultim[ao]s?|agora|atualidades?|novidades?|lan[cç]amento)\b/i;
 
-  const safeLimit = Math.min(10, Math.max(1, Math.floor(Number(limit) || 5)));
-  const url = `https://api.mercadolibre.com/sites/MLB/search?q=${encodeURIComponent(
-    term
-  )}&limit=${safeLimit}`;
+const IT_INTENT_REGEX =
+  /\b(c[oó]digo|programa[cç][aã]o|javascript|typescript|node\.?js|react|python|docker|linux|sql|sqlite|postgres|api|rest|http|erro|bug|stack|github|git|npm|vite|tailwind|css|html|json|bash|powershell|servidor)\b/i;
 
-  try {
-    const res = await fetchWithTimeout(
-      url,
-      {
-        headers: {
-          'User-Agent': WEB_SEARCH_USER_AGENT,
-          Accept: 'application/json',
-          'Accept-Language': 'pt-BR,pt;q=0.9',
-        },
-      },
-      5000
-    );
+function isNewsSearchQuery(text) {
+  return NEWS_INTENT_REGEX.test(String(text || ''));
+}
 
-    if (!res.ok) {
-      console.warn(`[WebSearch][MercadoLivre] HTTP ${res.status} para "${term}"`);
-      return [];
+function isItSearchQuery(text) {
+  return IT_INTENT_REGEX.test(String(text || ''));
+}
+
+async function searchSearxng(query, maxResults = 6, options = {}) {
+  const { url: baseUrl } = options?.baseUrl !== undefined
+    ? { url: String(options.baseUrl || '').trim().replace(/\/+$/, '') }
+    : getSearxngConfig();
+
+  if (!baseUrl) {
+    return { results: [], infobox: null };
+  }
+
+  const priceIntent = isPriceSearchQuery(query) && !isFinancialQuoteQuery(query);
+  const effectiveQuery = priceIntent
+    ? buildPriceSearchQuery(extractProductTermForPriceSearch(query))
+    : String(query || '').trim();
+
+  const isNews = !priceIntent && isNewsSearchQuery(query);
+  const isIt = !priceIntent && !isNews && isItSearchQuery(query);
+
+  const attemptPlans = isNews
+    ? [
+        { categories: 'news', time_range: 'day' },
+        { categories: 'general', time_range: null },
+      ]
+    : isIt
+      ? [{ categories: 'it', time_range: null }]
+      : [{ categories: 'general', time_range: null }];
+
+  const fetchImpl = options?.fetchImpl || fetchWithTimeout;
+
+  for (const plan of attemptPlans) {
+    const params = new URLSearchParams({
+      q: effectiveQuery,
+      format: 'json',
+      language: 'pt-BR',
+      categories: plan.categories,
+    });
+    if (plan.time_range) {
+      params.set('time_range', plan.time_range);
     }
 
-    const data = await res.json();
-    const items = Array.isArray(data?.results) ? data.results : [];
-    const results = [];
+    const endpoint = `${baseUrl}/search?${params.toString()}`;
+    try {
+      const res = await fetchImpl(
+        endpoint,
+        {
+          headers: {
+            'User-Agent': WEB_SEARCH_USER_AGENT,
+            Accept: 'application/json',
+          },
+        },
+        5000
+      );
 
-    for (const item of items) {
-      const title = String(item?.title || '').trim();
-      const price = Number(item?.price);
-      const permalink = String(item?.permalink || '').trim();
-      if (!title || !Number.isFinite(price) || price <= 0 || !/^https?:\/\//i.test(permalink)) {
+      if (!res.ok) {
+        console.warn(`[WebSearch][SearXNG] HTTP ${res.status} em ${endpoint}`);
+        return { results: [], infobox: null };
+      }
+
+      const data = await res.json();
+      const rawResults = Array.isArray(data?.results) ? data.results : [];
+      const seen = new Set();
+      const parsed = [];
+
+      for (const item of rawResults) {
+        const url = String(item?.url || '').trim();
+        if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) continue;
+        seen.add(url);
+        parsed.push({
+          title: stripHtmlTags(item?.title || url) || url,
+          snippet: stripHtmlTags(item?.content || item?.snippet || ''),
+          url,
+        });
+      }
+
+      if (parsed.length === 0) {
         continue;
       }
-      results.push({
-        title,
-        price,
-        store: 'Mercado Livre',
-        snippet: `Preço: ${formatBRL(price)} — Mercado Livre`,
-        url: permalink,
-      });
-      if (results.length >= safeLimit) break;
-    }
 
-    return results;
-  } catch (err) {
-    console.warn(`[WebSearch][MercadoLivre] Falha para "${term}": ${err.message}`);
-    return [];
+      // Prioritize snippets containing R$ values on price searches
+      let finalResults = parsed;
+      if (priceIntent) {
+        const withPrice = [];
+        const withoutPrice = [];
+        for (const r of parsed) {
+          if (BRL_PRICE_REGEX.test(`${r.title} ${r.snippet}`)) {
+            withPrice.push(r);
+          } else {
+            withoutPrice.push(r);
+          }
+        }
+        finalResults = [...withPrice, ...withoutPrice];
+      }
+
+      const rawInfobox = Array.isArray(data?.infoboxes) ? data.infoboxes[0] : null;
+      const infobox =
+        rawInfobox && (rawInfobox.infobox || rawInfobox.content)
+          ? {
+              title: stripHtmlTags(rawInfobox.infobox || ''),
+              content: stripHtmlTags(rawInfobox.content || ''),
+              url: Array.isArray(rawInfobox.urls) && rawInfobox.urls[0]?.url
+                ? String(rawInfobox.urls[0].url)
+                : '',
+            }
+          : null;
+
+      return {
+        results: finalResults.slice(0, maxResults),
+        infobox,
+      };
+    } catch (err) {
+      console.warn(`[WebSearch][SearXNG] Falha em ${endpoint}: ${err.message}`);
+      return { results: [], infobox: null };
+    }
   }
+
+  return { results: [], infobox: null };
 }
 
 function decodeHtmlEntities(input) {
@@ -1121,22 +1202,30 @@ async function searchWikipediaPt(query, maxResults = 3) {
   }
 }
 
-async function fetchWebSearchResults(query, maxResults = 5, options = {}) {
-  const mlSearcher = options?.mlSearcher || searchMercadoLivre;
+async function fetchWebSearchBundle(query, maxResults = 6, options = {}) {
+  const searxngSearcher = options?.searxngSearcher || searchSearxng;
   const ddgSearcher = options?.ddgSearcher || searchDuckDuckGo;
   const wikiSearcher = options?.wikiSearcher || searchWikipediaPt;
   const priceIntent = isPriceSearchQuery(query);
   const financialQuote = isFinancialQuoteQuery(query);
 
-  if (priceIntent) {
-    // 1. Product price lookup via Mercado Livre public API (skip macro/currency quotes)
-    if (!financialQuote) {
-      const mlResults = await mlSearcher(query, maxResults);
-      if (Array.isArray(mlResults) && mlResults.length > 0) {
-        return mlResults.slice(0, maxResults);
-      }
+  // 1. Primary engine: SearXNG (self-hosted, when searxngUrl is configured)
+  try {
+    const sx = await searxngSearcher(query, maxResults, options);
+    if (sx && Array.isArray(sx.results) && sx.results.length > 0) {
+      return {
+        results: sx.results.slice(0, maxResults),
+        infobox: sx.infobox || null,
+        engine: 'searxng',
+      };
+    }
+  } catch (err) {
+    console.warn(`[WebSearch][SearXNG] Erro no fluxo principal: ${err.message}`);
+  }
 
-      // 2. Fallback to deal/comparator sites via DuckDuckGo (Promobit / Pelando / Zoom)
+  // 2. Automatic fallback: DuckDuckGo (deal sites first on product prices) + Wikipedia PT-BR
+  if (priceIntent) {
+    if (!financialQuote) {
       const dealsQuery = buildPriceDealsQuery(query);
       const dealsResults = await ddgSearcher(dealsQuery, maxResults);
       let combinedDeals = Array.isArray(dealsResults) ? [...dealsResults] : [];
@@ -1164,10 +1253,19 @@ async function fetchWebSearchResults(query, maxResults = 5, options = {}) {
             withoutPrice.push(r);
           }
         }
-        return [...withPrice, ...withoutPrice].slice(0, maxResults);
+        return {
+          results: [...withPrice, ...withoutPrice].slice(0, maxResults),
+          infobox: null,
+          engine: 'duckduckgo',
+        };
       }
 
-      return wikiSearcher(query, Math.min(3, maxResults));
+      const wikiFallback = await wikiSearcher(query, Math.min(3, maxResults));
+      return {
+        results: wikiFallback,
+        infobox: null,
+        engine: wikiFallback.length > 0 ? 'wikipedia' : 'none',
+      };
     }
 
     // Macro / currency quotes stay on DuckDuckGo
@@ -1199,15 +1297,36 @@ async function fetchWebSearchResults(query, maxResults = 5, options = {}) {
           withoutPrice.push(r);
         }
       }
-      return [...withPrice, ...withoutPrice].slice(0, maxResults);
+      return {
+        results: [...withPrice, ...withoutPrice].slice(0, maxResults),
+        infobox: null,
+        engine: 'duckduckgo',
+      };
     }
 
-    return wikiSearcher(query, Math.min(3, maxResults));
+    const wikiFallback = await wikiSearcher(query, Math.min(3, maxResults));
+    return {
+      results: wikiFallback,
+      infobox: null,
+      engine: wikiFallback.length > 0 ? 'wikipedia' : 'none',
+    };
   }
 
   const ddg = await ddgSearcher(query, maxResults);
-  if (ddg.length > 0) return ddg;
-  return wikiSearcher(query, Math.min(3, maxResults));
+  if (ddg.length > 0) {
+    return { results: ddg, infobox: null, engine: 'duckduckgo' };
+  }
+  const wiki = await wikiSearcher(query, Math.min(3, maxResults));
+  return {
+    results: wiki,
+    infobox: null,
+    engine: wiki.length > 0 ? 'wikipedia' : 'none',
+  };
+}
+
+async function fetchWebSearchResults(query, maxResults = 6, options = {}) {
+  const bundle = await fetchWebSearchBundle(query, maxResults, options);
+  return bundle.results;
 }
 
 function extractGroundingSources(candidate, maxSources = 5) {
@@ -1260,6 +1379,7 @@ async function callGeminiWebSearch({
   model,
   query,
   searchResults = [],
+  infobox = null,
   priceIntent = false,
   userId = null,
   channel = 'web',
@@ -1268,11 +1388,13 @@ async function callGeminiWebSearch({
   const modelName = model || DEFAULT_GEMINI_MODEL;
 
   const synthesisRules =
-    searchResults.length > 0
+    searchResults.length > 0 || infobox
       ? priceIntent
         ? [
             'Baseie sua resposta nos resultados de pesquisa fornecidos.',
-            'Como a pergunta envolve PREÇO/VALOR, destaque logo na primeira linha a faixa de preço encontrada em reais (ex.: "Faixa encontrada: R$ X a R$ Y").',
+            'Como a pergunta envolve PREÇO/VALOR, destaque logo na primeira linha:',
+            'se houver APENAS 1 valor em R$ nos resultados, escreva exatamente "Preço encontrado: R$ X" (NUNCA escreva "R$ X a R$ X");',
+            'se houver 2 ou mais valores distintos em R$, escreva "Faixa encontrada: R$ X a R$ Y".',
             'Em seguida, liste exemplos concretos no formato "• Modelo/item — Loja — R$ valor" encontrados nos snippets.',
             'Evite resumos genéricos de promoções sem preço.',
             'Se os snippets não trouxerem valores suficientes em R$, informe isso de forma transparente e objetiva.',
@@ -1292,18 +1414,31 @@ async function callGeminiWebSearch({
   const numericPrices = searchResults
     .map((r) => Number(r?.price))
     .filter((p) => Number.isFinite(p) && p > 0);
+  const distinctPrices = Array.from(new Set(numericPrices.map((p) => Math.round(p * 100) / 100)));
   const rangeHint =
-    numericPrices.length > 0
-      ? `Faixa real nos anúncios: ${formatBRL(Math.min(...numericPrices))} a ${formatBRL(
-          Math.max(...numericPrices)
-        )}`
-      : null;
+    distinctPrices.length === 1
+      ? `Preço encontrado: ${formatBRL(distinctPrices[0])}`
+      : distinctPrices.length >= 2
+        ? `Faixa encontrada: ${formatBRL(Math.min(...distinctPrices))} a ${formatBRL(
+            Math.max(...distinctPrices)
+          )}`
+        : null;
+
+  const infoboxBlock =
+    infobox && (infobox.title || infobox.content)
+      ? [
+          '',
+          `Destaque (Infobox): ${infobox.title || 'Resumo'}`,
+          ...(infobox.content ? [infobox.content] : []),
+        ]
+      : [];
 
   const userText =
-    searchResults.length > 0
+    searchResults.length > 0 || infobox
       ? [
           `Pergunta: ${query}`,
           ...(rangeHint ? [rangeHint] : []),
+          ...infoboxBlock,
           '',
           'Resultados da web:',
           ...searchResults.map((r, i) => {
@@ -1419,25 +1554,33 @@ async function executeWebSearch({
   const synthModel = model || DEFAULT_GEMINI_MODEL;
   const priceIntent = isPriceSearchQuery(cleanQuery);
 
-  // Step 1: Fetch real web results via DuckDuckGo HTML/Lite + Wikipedia PT-BR (no paid API key)
+  // Step 1: Fetch real web results via SearXNG (primary) or DuckDuckGo + Wikipedia PT-BR (fallback)
   let searchResults = [];
+  let infobox = null;
   if (searchFetcher) {
     try {
-      const fetched = await searchFetcher(cleanQuery, 5);
+      const fetched = await searchFetcher(cleanQuery, 6);
       if (Array.isArray(fetched)) {
-        searchResults = fetched.filter((r) => r && r.url && /^https?:\/\//i.test(r.url)).slice(0, 5);
+        searchResults = fetched.filter((r) => r && r.url && /^https?:\/\//i.test(r.url)).slice(0, 6);
+      } else if (fetched && typeof fetched === 'object') {
+        const list = Array.isArray(fetched.results) ? fetched.results : [];
+        searchResults = list.filter((r) => r && r.url && /^https?:\/\//i.test(r.url)).slice(0, 6);
+        infobox = fetched.infobox || null;
       }
     } catch (err) {
       console.warn(`[WebSearch][Fetcher] Falha: ${err.message}`);
       searchResults = [];
+      infobox = null;
     }
   } else if (!webSearchClient) {
-    searchResults = await fetchWebSearchResults(cleanQuery, 5);
+    const bundle = await fetchWebSearchBundle(cleanQuery, 6);
+    searchResults = bundle.results;
+    infobox = bundle.infobox;
   }
 
   const sources = searchResults.map((r) => ({ title: r.title || r.url, uri: r.url }));
   let text = '';
-  let usedFallback = searchResults.length === 0;
+  let usedFallback = searchResults.length === 0 && !infobox;
 
   // Step 2: Synthesize concise PT-BR answer with primary Gemini model (gemini-3.5-flash-lite)
   if (webSearchClient) {
@@ -1447,6 +1590,7 @@ async function executeWebSearch({
         model: synthModel,
         query: cleanQuery,
         searchResults,
+        infobox,
         priceIntent,
         useSearchTool: false,
       });
@@ -1488,6 +1632,7 @@ async function executeWebSearch({
         model: synthModel,
         query: cleanQuery,
         searchResults,
+        infobox,
         priceIntent,
         userId,
         channel,
@@ -2097,15 +2242,18 @@ module.exports = {
   detectDirectWebSearchQuery,
   isPriceSearchQuery,
   isFinancialQuoteQuery,
+  isNewsSearchQuery,
+  isItSearchQuery,
   extractProductTermForPriceSearch,
   hasBrlPriceInResults,
   buildPriceSearchQuery,
   buildPriceDealsQuery,
   buildPriceComparatorQuery,
-  searchMercadoLivre,
+  searchSearxng,
   parseDuckDuckGoHtml,
   searchDuckDuckGo,
   searchWikipediaPt,
+  fetchWebSearchBundle,
   fetchWebSearchResults,
   formatWebSearchReply,
   executeWebSearch,

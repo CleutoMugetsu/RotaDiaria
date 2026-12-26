@@ -62,6 +62,13 @@ function getTelegramConfig() {
   return { botToken, allowedChatIds, userId };
 }
 
+function getSearxngConfig() {
+  const cfg = readAppConfig();
+  const raw = String(cfg.searxngUrl || process.env.SEARXNG_URL || '').trim();
+  const url = raw ? raw.replace(/\/+$/, '') : '';
+  return { url };
+}
+
 module.exports = {
   CONFIG_PATH,
   DEFAULT_GEMINI_MODEL,
@@ -69,4 +76,5 @@ module.exports = {
   writeAppConfig,
   getGeminiConfig,
   getTelegramConfig,
+  getSearxngConfig,
 };

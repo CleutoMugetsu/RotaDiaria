@@ -110,6 +110,8 @@ router.get('/integrations', requireAdmin, (_req, res) => {
     typeof cfg.geminiModel === 'string' && cfg.geminiModel.trim()
       ? cfg.geminiModel.trim()
       : DEFAULT_GEMINI_MODEL;
+  const searxngUrl =
+    typeof cfg.searxngUrl === 'string' ? cfg.searxngUrl.trim().replace(/\/+$/, '') : '';
 
   const users = db
     .prepare('SELECT id, name, email FROM users ORDER BY name ASC, id ASC')
@@ -122,8 +124,10 @@ router.get('/integrations', requireAdmin, (_req, res) => {
     telegramBotRunning: getTelegramBotStatus().running,
     geminiApiKey: maskSecret(geminiApiKey),
     geminiModel,
+    searxngUrl,
     hasTelegramToken: Boolean(telegramBotToken.trim()),
     hasGeminiKey: Boolean(geminiApiKey.trim()),
+    hasSearxngUrl: Boolean(searxngUrl),
     users,
   });
 });
@@ -173,6 +177,21 @@ router.put('/integrations', requireAdmin, async (req, res) => {
     next.geminiModel = model || DEFAULT_GEMINI_MODEL;
   }
 
+  if (req.body?.searxngUrl !== undefined) {
+    const rawUrl = String(req.body.searxngUrl ?? '').trim().replace(/\/+$/, '');
+    if (rawUrl) {
+      try {
+        const parsed = new URL(rawUrl);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          return res.status(400).json({ error: 'A URL do SearXNG deve iniciar com http:// ou https://.' });
+        }
+      } catch {
+        return res.status(400).json({ error: 'URL do SearXNG inválida.' });
+      }
+    }
+    next.searxngUrl = rawUrl;
+  }
+
   try {
     writeAppConfig(next);
   } catch (err) {
@@ -202,8 +221,10 @@ router.put('/integrations', requireAdmin, async (req, res) => {
     telegramBotRunning,
     geminiApiKey: maskSecret(next.geminiApiKey || ''),
     geminiModel: next.geminiModel || DEFAULT_GEMINI_MODEL,
+    searxngUrl: next.searxngUrl || '',
     hasTelegramToken: Boolean((next.telegramBotToken || '').trim()),
     hasGeminiKey: Boolean((next.geminiApiKey || '').trim()),
+    hasSearxngUrl: Boolean((next.searxngUrl || '').trim()),
   });
 });
 

@@ -901,14 +901,17 @@ export function IntegrationsConfigForms() {
   const [telegramRunning, setTelegramRunning] = useState(false);
   const [geminiKey, setGeminiKey] = useState('');
   const [geminiModel, setGeminiModel] = useState('gemini-2.5-flash');
+  const [searxngUrl, setSearxngUrl] = useState('');
   const [showToken, setShowToken] = useState(false);
   const [showChatId, setShowChatId] = useState(false);
   const [showGemini, setShowGemini] = useState(false);
   const [loading, setLoading] = useState(true);
   const [savingTelegram, setSavingTelegram] = useState(false);
   const [savingGemini, setSavingGemini] = useState(false);
+  const [savingSearxng, setSavingSearxng] = useState(false);
   const [tgMsg, setTgMsg] = useState('');
   const [gmMsg, setGmMsg] = useState('');
+  const [sxMsg, setSxMsg] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -923,6 +926,7 @@ export function IntegrationsConfigForms() {
         setTelegramRunning(Boolean(res.telegramBotRunning));
         setGeminiKey(res.geminiApiKey || '');
         setGeminiModel(res.geminiModel || 'gemini-2.5-flash');
+        setSearxngUrl(res.searxngUrl || '');
       })
       .catch((err) => setError(err.message || 'Erro ao carregar integrações.'))
       .finally(() => setLoading(false));
@@ -970,6 +974,27 @@ export function IntegrationsConfigForms() {
       setError(err.message || 'Erro ao salvar token do Gemini.');
     } finally {
       setSavingGemini(false);
+    }
+  }
+
+  async function saveSearxng() {
+    try {
+      setSavingSearxng(true);
+      setSxMsg('');
+      setError('');
+      const res = await api.updateIntegrationsConfig({
+        searxngUrl: searxngUrl.trim(),
+      });
+      setSearxngUrl(res.searxngUrl || '');
+      setSxMsg(
+        res.hasSearxngUrl
+          ? 'URL do SearXNG salva em ./data/config.json.'
+          : 'URL removida — o assistente usará DuckDuckGo + Wikipedia automaticamente.'
+      );
+    } catch (err) {
+      setError(err.message || 'Erro ao salvar URL do SearXNG.');
+    } finally {
+      setSavingSearxng(false);
     }
   }
 
@@ -1196,6 +1221,51 @@ export function IntegrationsConfigForms() {
           <div className="flex justify-end pt-1">
             <Button variant="destructive" onClick={saveGemini} disabled={savingGemini}>
               {savingGemini ? 'Salvando token...' : 'Salvar token do Gemini'}
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {/* SearXNG Self-Hosted Web Search */}
+      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-5 dark:border-slate-800 dark:bg-slate-900/50">
+        <div className="space-y-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-indigo-500/15 text-indigo-600 dark:text-indigo-400">
+              <Sparkles className="h-4 w-4" />
+            </div>
+            <div>
+              <h3 className="text-base font-semibold">SearXNG (Busca Web Self-Hosted)</h3>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                Motor principal de pesquisa na internet salvo em{' '}
+                <code className="font-mono font-medium">./data/config.json</code>. Se estiver vazio
+                ou offline, o assistente usa DuckDuckGo + Wikipedia automaticamente.
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="searxng_url" className="text-xs">
+              URL do SearXNG (Busca Web)
+            </Label>
+            <Input
+              id="searxng_url"
+              value={searxngUrl}
+              onChange={(e) => setSearxngUrl(e.target.value)}
+              placeholder="http://localhost:8888"
+              autoComplete="off"
+              className="max-w-md"
+            />
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Aceita endereço local (ex.: <code>http://localhost:8888</code>) ou IP/Tailscale da sua
+              instância SearXNG com <code>format=json</code> habilitado.
+            </p>
+          </div>
+
+          {sxMsg && <p className="text-xs text-emerald-600 dark:text-emerald-400">{sxMsg}</p>}
+
+          <div className="flex justify-end pt-1">
+            <Button onClick={saveSearxng} disabled={savingSearxng}>
+              {savingSearxng ? 'Salvando URL...' : 'Salvar URL do SearXNG'}
             </Button>
           </div>
         </div>
