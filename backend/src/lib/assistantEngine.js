@@ -1943,7 +1943,7 @@ function buildWebSearchSynthesisPrompt({
             'Baseie sua resposta nos resultados de pesquisa fornecidos.',
             'Como a pergunta envolve PREÇO/VALOR, siga rigorosamente estas regras:',
             '1) Descarte valores claramente fora da realidade do produto pesquisado (ex.: kits, pacotes múltiplos, versões empresariais/corporativas ou preços de outros itens na mesma página de categoria/vitrine).',
-            '2) Sinalize anúncios de usados/classificados (ex.: OLX, Enjoei) adicionando "(usado/classificados)" ao lado do item — e priorize apenas itens novos na faixa principal quando houver lojas varejistas suficientes.',
+            '2) Sinalize anúncios de usados/classificados (ex.: OLX, Enjoei) adicionando "(usado/classificados)" ao lado do item. Calcule a faixa/preço principal priorizando os itens novos, MAS mesmo quando houver preço "AO VIVO" de lojas de produtos novos (ex.: Amazon, Mercado Livre), NÃO omita os resultados válidos da OLX: sempre liste abaixo (quando encontrados) até 2 anúncios individuais da OLX com seus links diretos, ignorando apenas lotes mistos quando houver anúncio de unidade avulsa.',
             '3) Destaque logo na primeira linha:',
             'se restar APENAS 1 valor válido em R$, escreva exatamente "Preço encontrado: R$ X" (NUNCA escreva "R$ X a R$ X");',
             'se houver 2 ou mais valores distintos válidos em R$, escreva "Faixa encontrada: R$ X a R$ Y", calculada estritamente a partir do menor e maior valor listados nos bullet points abaixo (nunca inclua na faixa um valor que não apareça na lista, nem misture usados quando houver itens novos suficientes).',
