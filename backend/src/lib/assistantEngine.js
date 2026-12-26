@@ -966,6 +966,93 @@ function countBrlPriceResults(results = []) {
   return results.filter((r) => BRL_PRICE_REGEX.test(`${r?.title || ''} ${r?.snippet || ''}`)).length;
 }
 
+const INTERNATIONAL_LISTING_REGEX =
+  /\b(compra\s+internacional|envio\s+internacional|importado\s+da\s+china|impostos?\s+de\s+importa[cç][aã]o)\b/i;
+
+const INTERNATIONAL_QUERY_EXCLUSIONS = '-"compra internacional" -"envio internacional"';
+
+function isInternationalListing(item) {
+  return INTERNATIONAL_LISTING_REGEX.test(`${item?.title || ''} ${item?.snippet || ''}`);
+}
+
+function filterDomesticPriceResults(results = []) {
+  if (!Array.isArray(results) || results.length === 0) return [];
+  const domestic = results.filter((item) => !isInternationalListing(item));
+  return domestic.length > 0 ? domestic : results;
+}
+
+function buildDomainPriceQuery(cleanProductTerm, domain) {
+  const term = String(cleanProductTerm || '').trim();
+  const cleanDomain = String(domain || '').trim().toLowerCase();
+  if (cleanDomain.includes('olx.com.br')) {
+    return `${term} preço R$ site:${cleanDomain}`;
+  }
+  return `${term} preço R$ ${INTERNATIONAL_QUERY_EXCLUSIONS} site:${cleanDomain}`;
+}
+
+function balanceResultsByDomain(
+  perDomainLists = [],
+  extraResults = [],
+  maxResults = 6,
+  maxPerDomain = 2
+) {
+  const hasAnyDomestic =
+    perDomainLists.some(
+      (list) => Array.isArray(list) && list.some((r) => !isInternationalListing(r))
+    ) ||
+    (Array.isArray(extraResults) && extraResults.some((r) => !isInternationalListing(r)));
+
+  const sanitize = (list) => {
+    if (!Array.isArray(list) || list.length === 0) return [];
+    const filtered = hasAnyDomestic ? list.filter((r) => !isInternationalListing(r)) : list;
+    return rankPriceSearchResults(filtered);
+  };
+
+  const domainQueues = perDomainLists.map(sanitize);
+  const cleanExtra = sanitize(extraResults);
+
+  const selected = [];
+  const seen = new Set();
+  const domainPicked = domainQueues.map(() => 0);
+
+  // Pass 1: round-robin up to maxPerDomain per store so no single marketplace monopolizes slots
+  for (let round = 0; round < maxPerDomain && selected.length < maxResults; round += 1) {
+    for (let d = 0; d < domainQueues.length && selected.length < maxResults; d += 1) {
+      if (domainPicked[d] >= maxPerDomain) continue;
+      const queue = domainQueues[d];
+      while (queue.length > 0) {
+        const candidate = queue.shift();
+        if (!candidate?.url || seen.has(candidate.url)) continue;
+        seen.add(candidate.url);
+        selected.push(candidate);
+        domainPicked[d] += 1;
+        break;
+      }
+    }
+  }
+
+  // Pass 2: backfill remaining slots from extra results (open/inurl searches) first
+  for (const candidate of cleanExtra) {
+    if (selected.length >= maxResults) break;
+    if (!candidate?.url || seen.has(candidate.url)) continue;
+    seen.add(candidate.url);
+    selected.push(candidate);
+  }
+
+  // Pass 3: backfill any remaining slots with leftover items from domain queues
+  for (const queue of domainQueues) {
+    if (selected.length >= maxResults) break;
+    for (const candidate of queue) {
+      if (selected.length >= maxResults) break;
+      if (!candidate?.url || seen.has(candidate.url)) continue;
+      seen.add(candidate.url);
+      selected.push(candidate);
+    }
+  }
+
+  return selected;
+}
+
 function buildPreferredDomainsQuery(query, domains = []) {
   const term = extractProductTermForPriceSearch(query);
   const siteFilter = domains.map((d) => `site:${d}`).join(' OR ');
@@ -1159,16 +1246,18 @@ async function searchSearxng(query, maxResults = 6, options = {}) {
   const fetchImpl = options?.fetchImpl || fetchWithTimeout;
 
   for (const plan of attemptPlans) {
+    let perDomainLists = [];
+    let extraResults = [];
     let merged = [];
     let infobox = null;
 
     if (priceIntent && preferredDomains.length > 0) {
-      // Query each preferred domain in parallel for balanced store coverage
+      // Query each preferred domain in parallel for balanced store coverage (quota per domain)
       const settled = await Promise.allSettled(
         preferredDomains.map((domain) =>
           fetchSearxngOnce(
             baseUrl,
-            `${cleanProductTerm} preço R$ site:${domain}`,
+            buildDomainPriceQuery(cleanProductTerm, domain),
             plan,
             fetchImpl
           )
@@ -1186,6 +1275,7 @@ async function searchSearxng(query, maxResults = 6, options = {}) {
       const seen = new Set();
       for (const resp of okResponses) {
         if (!infobox && resp.infobox) infobox = resp.infobox;
+        perDomainLists.push(resp.results);
         for (const item of resp.results) {
           if (!seen.has(item.url)) {
             seen.add(item.url);
@@ -1194,11 +1284,19 @@ async function searchSearxng(query, maxResults = 6, options = {}) {
         }
       }
 
-      // If preferred domains yielded fewer than 2 results with R$, complement with open search
-      if (countBrlPriceResults(merged) < 2) {
-        const openRes = await fetchSearxngOnce(baseUrl, effectiveQuery, plan, fetchImpl);
+      const domesticPool = filterDomesticPriceResults(merged);
+
+      // If preferred domains yielded fewer than 2 domestic results with R$, complement with open search
+      if (countBrlPriceResults(domesticPool) < 2) {
+        const openRes = await fetchSearxngOnce(
+          baseUrl,
+          `${effectiveQuery} ${INTERNATIONAL_QUERY_EXCLUSIONS}`,
+          plan,
+          fetchImpl
+        );
         if (openRes.ok) {
           if (!infobox && openRes.infobox) infobox = openRes.infobox;
+          extraResults.push(...openRes.results);
           for (const item of openRes.results) {
             if (!seen.has(item.url)) {
               seen.add(item.url);
@@ -1208,12 +1306,13 @@ async function searchSearxng(query, maxResults = 6, options = {}) {
         }
       }
 
-      // Still fewer than 2 direct product URLs -> try targeted inurl query
-      if (merged.filter((r) => isLikelyProductUrl(r.url)).length < 2) {
+      // Still fewer than 2 direct domestic product URLs -> try targeted inurl query
+      if (filterDomesticPriceResults(merged).filter((r) => isLikelyProductUrl(r.url)).length < 2) {
         const productQuery = `${cleanProductTerm} inurl:produto OR inurl:oferta OR inurl:dp`;
         const second = await fetchSearxngOnce(baseUrl, productQuery, plan, fetchImpl);
         if (second.ok) {
           if (!infobox && second.infobox) infobox = second.infobox;
+          extraResults.push(...second.results);
           for (const item of second.results) {
             if (!seen.has(item.url)) {
               seen.add(item.url);
@@ -1222,31 +1321,47 @@ async function searchSearxng(query, maxResults = 6, options = {}) {
           }
         }
       }
-    } else {
-      const first = await fetchSearxngOnce(baseUrl, effectiveQuery, plan, fetchImpl);
-      if (!first.ok) {
-        return { results: [], infobox: null };
+
+      if (merged.length === 0) {
+        continue;
       }
 
-      merged = [...first.results];
-      infobox = first.infobox;
+      return {
+        results: balanceResultsByDomain(perDomainLists, extraResults, maxResults, 2),
+        infobox,
+      };
+    }
 
-      if (priceIntent) {
-        const productCount = merged.filter((r) => isLikelyProductUrl(r.url)).length;
-        if (productCount < 2) {
-          const productQuery = `${cleanProductTerm} inurl:produto OR inurl:oferta OR inurl:dp`;
-          const second = await fetchSearxngOnce(baseUrl, productQuery, plan, fetchImpl);
-          if (second.ok) {
-            const seen = new Set(merged.map((r) => r.url));
-            for (const item of second.results) {
-              if (!seen.has(item.url)) {
-                seen.add(item.url);
-                merged.push(item);
-              }
+    const first = await fetchSearxngOnce(
+      baseUrl,
+      priceIntent ? `${effectiveQuery} ${INTERNATIONAL_QUERY_EXCLUSIONS}` : effectiveQuery,
+      plan,
+      fetchImpl
+    );
+    if (!first.ok) {
+      return { results: [], infobox: null };
+    }
+
+    merged = [...first.results];
+    infobox = first.infobox;
+
+    if (priceIntent) {
+      const productCount = filterDomesticPriceResults(merged).filter((r) =>
+        isLikelyProductUrl(r.url)
+      ).length;
+      if (productCount < 2) {
+        const productQuery = `${cleanProductTerm} inurl:produto OR inurl:oferta OR inurl:dp`;
+        const second = await fetchSearxngOnce(baseUrl, productQuery, plan, fetchImpl);
+        if (second.ok) {
+          const seen = new Set(merged.map((r) => r.url));
+          for (const item of second.results) {
+            if (!seen.has(item.url)) {
+              seen.add(item.url);
+              merged.push(item);
             }
-            if (!infobox && second.infobox) {
-              infobox = second.infobox;
-            }
+          }
+          if (!infobox && second.infobox) {
+            infobox = second.infobox;
           }
         }
       }
@@ -1256,7 +1371,9 @@ async function searchSearxng(query, maxResults = 6, options = {}) {
       continue;
     }
 
-    const finalResults = priceIntent ? rankPriceSearchResults(merged) : merged;
+    const finalResults = priceIntent
+      ? rankPriceSearchResults(filterDomesticPriceResults(merged))
+      : merged;
 
     return {
       results: finalResults.slice(0, maxResults),
@@ -1472,7 +1589,10 @@ async function fetchWebSearchBundle(query, maxResults = 6, options = {}) {
 
       if (combinedDeals.length > 0) {
         return {
-          results: rankPriceSearchResults(combinedDeals).slice(0, maxResults),
+          results: rankPriceSearchResults(filterDomesticPriceResults(combinedDeals)).slice(
+            0,
+            maxResults
+          ),
           infobox: null,
           engine: 'duckduckgo',
         };
@@ -1613,7 +1733,8 @@ function buildWebSearchSynthesisPrompt({
             'se houver 2 ou mais valores distintos válidos em R$, escreva "Faixa encontrada: R$ X a R$ Y", calculada estritamente a partir do menor e maior valor listados nos bullet points abaixo (nunca inclua na faixa um valor que não apareça na lista, nem misture usados quando houver itens novos suficientes).',
             '4) Em seguida, liste exemplos concretos com o link clicável direto do produto no formato "• [Nome do Produto](URL_EXATA) — Loja — R$ valor" (adicionando "(usado/classificados)" quando for OLX/Enjoei).',
             '5) Priorize itens marcados como "Tipo: produto"; se só houver link de "Tipo: busca/categoria", indique "(página de busca)" ao lado do item.',
-            '6) NUNCA invente, encurte ou altere URLs — use estritamente as URLs exatas fornecidas nos resultados abaixo.',
+            '6) Priorize anúncios nacionais no Brasil e ignore anúncios internacionais/importados (como "compra internacional", "envio internacional" ou "impostos de importação") sempre que houver opções nacionais.',
+            '7) NUNCA invente, encurte ou altere URLs — use estritamente as URLs exatas fornecidas nos resultados abaixo.',
             'Evite resumos genéricos de promoções sem preço.',
             'Se os snippets não trouxerem valores suficientes em R$, informe isso de forma transparente e objetiva.',
             'Não liste uma seção separada de links/fontes no final (ela será anexada automaticamente).',
@@ -2492,6 +2613,10 @@ module.exports = {
   buildPriceDealsQuery,
   buildPriceComparatorQuery,
   buildPreferredDomainsQuery,
+  isInternationalListing,
+  filterDomesticPriceResults,
+  buildDomainPriceQuery,
+  balanceResultsByDomain,
   isLikelyProductUrl,
   rankPriceSearchResults,
   searchSearxng,
