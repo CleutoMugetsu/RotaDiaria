@@ -358,6 +358,7 @@ JSON:
 /* ==================== AI Usage Logging & Limits ==================== */
 
 const DEFAULT_WEB_SEARCH_MODEL = 'gemini-2.5-flash-lite';
+const DEFAULT_TRANSCRIBE_MODEL = 'gemini-transcribe-1';
 
 function getWebSearchModel() {
   const cfg = readAppConfig();
@@ -367,8 +368,55 @@ function getWebSearchModel() {
   );
 }
 
+function getTranscribeModel() {
+  const cfg = readAppConfig();
+  return (
+    String(
+      cfg?.geminiTranscribeModel || process.env.GEMINI_TRANSCRIBE_MODEL || DEFAULT_TRANSCRIBE_MODEL
+    ).trim() || DEFAULT_TRANSCRIBE_MODEL
+  );
+}
+
+function getStartOfDayUtcIso(timeZone = 'America/Los_Angeles', referenceDate = new Date()) {
+  const dateParts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(referenceDate);
+
+  const pick = (parts, type) => Number(parts.find((p) => p.type === type)?.value || 0);
+  const year = pick(dateParts, 'year');
+  const month = pick(dateParts, 'month');
+  const day = pick(dateParts, 'day');
+
+  const guessUtc = Date.UTC(year, month - 1, day, 0, 0, 0);
+  const tzParts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).formatToParts(new Date(guessUtc));
+
+  const tzAsUtc = Date.UTC(
+    pick(tzParts, 'year'),
+    pick(tzParts, 'month') - 1,
+    pick(tzParts, 'day'),
+    pick(tzParts, 'hour'),
+    pick(tzParts, 'minute'),
+    pick(tzParts, 'second')
+  );
+  const offsetMs = tzAsUtc - guessUtc;
+  return new Date(guessUtc - offsetMs).toISOString();
+}
+
 const DEFAULT_MODEL_LIMITS = {
   'gemini-3.5-flash-lite': { rpm: 15, tpm: 250000, rpd: 500 },
+  'gemini-transcribe-1': { rpm: 30, tpm: 100000, rpd: 300 },
   'gemini-2.5-flash-lite': { rpm: 10, tpm: 250000, rpd: 20 },
   'gemini-2.5-flash': { rpm: 10, tpm: 250000, rpd: 250 },
   'gemini-2.0-flash': { rpm: 15, tpm: 1000000, rpd: 1500 },
@@ -447,14 +495,15 @@ function getUsageSummary(modelOverride) {
   const limits = getModelLimits(model);
 
   const since60s = new Date(Date.now() - 60_000).toISOString();
-  const { dateIso } = getNowInSaoPaulo();
-  const startOfTodaySp = new Date(`${dateIso}T00:00:00-03:00`).toISOString();
+  // Mirror Google AI Studio daily reset at midnight Pacific Time (America/Los_Angeles)
+  const startOfTodayPacific = getStartOfDayUtcIso('America/Los_Angeles');
 
+  // Official AI Studio TPM counts INPUT tokens only (prompt_tokens)
   const recentRow = db
     .prepare(`
       SELECT
         COUNT(*) AS rpm,
-        COALESCE(SUM(total_tokens), 0) AS tpm
+        COALESCE(SUM(prompt_tokens), 0) AS tpm
       FROM ai_usage_logs
       WHERE model = ? AND status = 'ok' AND created_at >= ?
     `)
@@ -466,7 +515,7 @@ function getUsageSummary(modelOverride) {
       FROM ai_usage_logs
       WHERE model = ? AND status = 'ok' AND created_at >= ?
     `)
-    .get(model, startOfTodaySp);
+    .get(model, startOfTodayPacific);
 
   return {
     model,
@@ -614,28 +663,51 @@ async function transcribeAudio(buffer, mimeType, userId = null, channel = 'web',
 
   const { apiKey, model } = getGeminiConfig();
   const safeChannel = channel === 'telegram' ? 'telegram' : 'web';
+  // Prefer dedicated gemini-transcribe-1 (30 RPM / 100K TPM / 300 RPD), transparent fallback to primary model
+  const candidates = Array.from(
+    new Set([getTranscribeModel(), model || DEFAULT_GEMINI_MODEL])
+  );
 
   if (options?.transcribeClient) {
-    const mockRes = await options.transcribeClient({
-      buffer,
-      mimeType: normalizedMime,
-      apiKey,
-      model,
-      userId,
-      channel: safeChannel,
-    });
-    const text =
-      typeof mockRes === 'string'
-        ? mockRes.trim()
-        : String(mockRes?.text || '').trim();
-    logAiUsage({
-      userId,
-      channel: safeChannel,
-      model: mockRes?.model || model,
-      usageMetadata: mockRes?.usageMetadata || null,
-      status: text ? 'ok' : 'error',
-    });
-    return text;
+    let lastMockError = null;
+    for (const modelName of candidates) {
+      let logged = false;
+      try {
+        const mockRes = await options.transcribeClient({
+          buffer,
+          mimeType: normalizedMime,
+          apiKey,
+          model: modelName,
+          userId,
+          channel: safeChannel,
+        });
+        const text =
+          typeof mockRes === 'string'
+            ? mockRes.trim()
+            : String(mockRes?.text || '').trim();
+        logAiUsage({
+          userId,
+          channel: safeChannel,
+          model: mockRes?.model || modelName,
+          usageMetadata: mockRes?.usageMetadata || null,
+          status: text ? 'ok' : 'error',
+        });
+        logged = true;
+        if (text) return text;
+        throw new Error(`Modelo ${modelName} não retornou transcrição.`);
+      } catch (err) {
+        if (!logged) {
+          logAiUsage({
+            userId,
+            channel: safeChannel,
+            model: modelName,
+            status: err?.status === 429 ? 'rate_limited' : 'error',
+          });
+        }
+        lastMockError = err;
+      }
+    }
+    throw lastMockError || new Error('Não foi possível transcrever o áudio.');
   }
 
   if (!apiKey) {
@@ -644,8 +716,6 @@ async function transcribeAudio(buffer, mimeType, userId = null, channel = 'web',
     );
   }
 
-  // Keep audio transcription on primary configured model
-  const candidates = [model || DEFAULT_GEMINI_MODEL];
   const base64Audio = buffer.toString('base64');
 
   let lastError = null;
@@ -1787,7 +1857,10 @@ async function processMessage({
 module.exports = {
   SESSION_TTL_MS,
   DEFAULT_WEB_SEARCH_MODEL,
+  DEFAULT_TRANSCRIBE_MODEL,
   getWebSearchModel,
+  getTranscribeModel,
+  getStartOfDayUtcIso,
   getSession,
   resetSession,
   extractUrlMetadata,
