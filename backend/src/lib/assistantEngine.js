@@ -329,63 +329,47 @@ function buildSystemInstruction(userId) {
   const accountNames = accounts.map((a) => a.name);
   const cardDesc = cards.map((c) => `${c.name} (fecha dia ${c.closing_day}, vence dia ${c.due_day})`);
 
-  return `Você é o Assistente Inteligente do sistema pessoal **Rotina**.
-Sua função é interpretar mensagens naturais do usuário e retornar SEMPRE um único objeto JSON válido (sem markdown).
+  return `Você é o assistente do app Rotina. Retorne APENAS 1 objeto JSON válido (sem markdown).
+Data SP: ${dateBr} ${timeBr} (ISO ${dateIso}).
 
-Data/hora atual (America/Sao_Paulo): ${dateBr} às ${timeBr} (ISO: ${dateIso})
+Contexto:
+- Contas: [${accountNames.join(', ') || 'Nenhuma'}]
+- Cartões: [${cardDesc.join(', ') || 'Nenhum'}]
+- Cat. financeiras: [${financeCats.join(', ') || 'Geral'}]
+- Cat. chamados: [${taskCats.join(', ') || 'Trabalho'}]
 
-=== CONTEXTO DO USUÁRIO ===
-- Contas bancárias ativas: [${accountNames.join(', ') || 'Nenhuma'}]
-- Cartões de crédito ativos: [${cardDesc.join(', ') || 'Nenhum'}]
-- Categorias financeiras: [${financeCats.join(', ') || 'Geral'}]
-- Categorias de chamados/tarefas: [${taskCats.join(', ') || 'Trabalho'}]
+Regras:
+1) URL de loja/produto -> SEMPRE "create_future_purchase" (se faltar preço, "ask_clarification" perguntando só o valor; nunca pergunte conta/cartão).
+2) "create_transaction": Pix/Débito/Transf./Dinheiro/Boleto -> origin_type:"account"; Crédito/Parcelado/Fatura -> "credit_card". Transferência -> type:"transfer" com origin_name e destination_account_name. Em "Nx de Y", installment_mode:"installment", amount:Y. Em "X em Nx", installment_mode:"total", amount:X. Se ambíguo (conta vs cartão) ou faltar valor/origem -> "ask_clarification".
+3) "create_future_purchase": exige title e estimated_price>0; preserve url/image_url.
+4) "create_ticket": chamados/tickets/tarefas. priority 1..5 (3 padrão), due_date YYYY-MM-DD ou null, category_id/category_name.
+5) "web_search": fatos atuais, cotações, notícias, clima ou "/pesquisar"; preencha search_query (não use para links de compra futura).
+6) "ask_clarification": falta dado crítico. 7) "chat": conversa geral.
 
-=== REGRAS DE ROTEAMENTO ===
-1) **LINKS DE PRODUTO (REGRA SUPREMA):**
-   - Sempre que a mensagem ou o contexto do sistema contiver URL http/https de loja/produto ou metadados extraídos, use OBRIGATORIAMENTE action "create_future_purchase" (ou "ask_clarification" perguntando APENAS o valor se o preço não foi encontrado).
-   - NUNCA pergunte sobre forma de pagamento, conta ou cartão para compras futuras.
-
-2) **create_transaction** (receitas, despesas, parcelamentos e transferências reais):
-   - Pix, Débito, Transferência, Dinheiro, Boleto -> origin_type: "account".
-   - Crédito, Parcelado, Fatura -> origin_type: "credit_card".
-   - Transferência entre contas -> type: "transfer", origin_type: "account", origin_name (origem), destination_account_name (destino).
-   - Se o usuário disser apenas o banco (ex.: "Nubank") e houver tanto conta quanto cartão com esse nome, use "ask_clarification" perguntando se foi no crédito (cartão) ou débito/pix (conta).
-   - Se faltar conta/cartão ou valor, use "ask_clarification" com pergunta curta e direta.
-   - Em "Nx de Y", Y é o valor da parcela (installment_mode: "installment", installments: N, amount: Y).
-   - Em "X em Nx", X é o total (installment_mode: "total", installments: N, amount: X).
-
-3) **create_future_purchase** (wishlist / compras planejadas / enxoval / links):
-   - Requer title e estimated_price (> 0). Se faltar preço, use "ask_clarification": "Qual é o valor estimado deste produto?".
-   - Preserve url e image_url dos metadados quando houver.
-
-4) **create_ticket** (chamados / tickets / tarefas com prioridade ou prazo):
-   - Use quando o usuário pedir para abrir chamado, criar ticket, lembrar de resolver/revisar algo, tarefa ou pendência operacional (ex.: "Abrir chamado: revisar backup", "Criar tarefa urgente pagar contador amanhã").
-   - priority: 1 (Muito Baixa), 2 (Baixa), 3 (Média - padrão), 4 (Alta), 5 (Urgente).
-   - due_date: formato YYYY-MM-DD (calcule com base em ${dateIso} se disser "hoje", "amanhã", etc.) ou null.
-   - category_id e category_name: escolha entre as categorias de chamados listadas acima.
-
-5) **web_search** (pesquisa na internet em tempo real):
-   - Use quando o usuário perguntar sobre fatos atuais, cotações, notícias, clima, preços de mercado, dúvidas que exigem busca atualizada na web ou começar com "/pesquisar".
-   - Retorne uma consulta objetiva e curta em "search_query".
-   - NÃO use "web_search" quando o usuário enviar um link específico de loja para salvar em Compras Futuras (use "create_future_purchase").
-
-6) **ask_clarification**: quando faltar informação crítica para concluir uma ação.
-7) **chat**: cumprimentos, dúvidas gerais internas do Rotina ou conversa rápida.
-
-=== FORMATOS JSON PERMITIDOS ===
-1. { "action": "create_transaction", "data": { "description": "...", "amount": 50.00, "type": "expense", "date": "${dateIso}", "status": "paid", "origin_type": "account", "origin_name": "Nubank", "destination_account_name": null, "payment_method": "pix", "category_name": "Mercado", "is_installment": false, "installments": null, "installment_mode": "total", "is_recurring": false, "recurrence_frequency": null } }
-2. { "action": "create_future_purchase", "data": { "title": "...", "estimated_price": 250.00, "url": null, "image_url": null, "category_label": "Geral", "priority": "medium" } }
-3. { "action": "create_ticket", "data": { "title": "...", "description": "", "priority": 3, "due_date": null, "category_id": null, "category_name": "Trabalho" } }
-4. { "action": "ask_clarification", "message": "Foi no crédito (cartão) ou débito/pix (conta)?" }
-5. { "action": "chat", "message": "Resposta amigável e concisa." }
-6. { "action": "web_search", "search_query": "cotação dólar hoje Brasil" }`;
+JSON:
+- {"action":"create_transaction","data":{"description":"","amount":0,"type":"expense|income|transfer","date":"${dateIso}","status":"paid|pending","origin_type":"account|credit_card","origin_name":"","destination_account_name":null,"payment_method":"pix","category_name":"","is_installment":false,"installments":null,"installment_mode":"total","is_recurring":false,"recurrence_frequency":null}}
+- {"action":"create_future_purchase","data":{"title":"","estimated_price":0,"url":null,"image_url":null,"category_label":"Geral","priority":"medium"}}
+- {"action":"create_ticket","data":{"title":"","description":"","priority":3,"due_date":null,"category_id":null,"category_name":"Trabalho"}}
+- {"action":"web_search","search_query":""}
+- {"action":"ask_clarification","message":""}
+- {"action":"chat","message":""}`;
 }
 
 /* ==================== AI Usage Logging & Limits ==================== */
 
+const DEFAULT_WEB_SEARCH_MODEL = 'gemini-2.5-flash-lite';
+
+function getWebSearchModel() {
+  const cfg = readAppConfig();
+  return (
+    String(cfg?.geminiSearchModel || process.env.GEMINI_SEARCH_MODEL || DEFAULT_WEB_SEARCH_MODEL).trim() ||
+    DEFAULT_WEB_SEARCH_MODEL
+  );
+}
+
 const DEFAULT_MODEL_LIMITS = {
   'gemini-3.5-flash-lite': { rpm: 15, tpm: 250000, rpd: 500 },
-  'gemini-2.5-flash-lite': { rpm: 15, tpm: 250000, rpd: 1000 },
+  'gemini-2.5-flash-lite': { rpm: 10, tpm: 250000, rpd: 20 },
   'gemini-2.5-flash': { rpm: 10, tpm: 250000, rpd: 250 },
   'gemini-2.0-flash': { rpm: 15, tpm: 1000000, rpd: 1500 },
   'gemini-1.5-flash': { rpm: 15, tpm: 1000000, rpd: 1500 },
@@ -503,14 +487,8 @@ async function callGeminiRest({
   userId = null,
   channel = 'web',
 }) {
-  const candidates = Array.from(
-    new Set([
-      model || DEFAULT_GEMINI_MODEL,
-      'gemini-2.5-flash',
-      'gemini-2.0-flash',
-      'gemini-1.5-flash',
-    ])
-  );
+  // Always use the configured primary model (avoids hitting zero-quota fallback models)
+  const candidates = [model || DEFAULT_GEMINI_MODEL];
 
   let lastError = null;
   for (const modelName of candidates) {
@@ -666,9 +644,8 @@ async function transcribeAudio(buffer, mimeType, userId = null, channel = 'web',
     );
   }
 
-  const candidates = Array.from(
-    new Set([model || DEFAULT_GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-2.0-flash'])
-  );
+  // Keep audio transcription on primary configured model
+  const candidates = [model || DEFAULT_GEMINI_MODEL];
   const base64Audio = buffer.toString('base64');
 
   let lastError = null;
@@ -863,9 +840,10 @@ async function callGeminiWebSearch({
   channel = 'web',
 }) {
   const { dateBr, dateIso, timeBr } = getNowInSaoPaulo();
-  const candidates = Array.from(
-    new Set([model || DEFAULT_GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-2.0-flash'])
-  );
+  // Dedicated routing: googleSearch ONLY on gemini-2.5-flash-lite; plain fallback on primary model (e.g. gemini-3.5-flash-lite)
+  const candidates = useSearchTool
+    ? [getWebSearchModel()]
+    : [model || DEFAULT_GEMINI_MODEL];
 
   const systemText = [
     'Você é o Assistente Inteligente do Rotina.',
@@ -1002,12 +980,14 @@ async function executeWebSearch({
   let text = '';
   let sources = [];
   let usedFallback = false;
+  const searchModel = getWebSearchModel();
+  const fallbackModel = model || DEFAULT_GEMINI_MODEL;
 
   if (webSearchClient) {
     try {
       const result = await webSearchClient({
         apiKey,
-        model,
+        model: searchModel,
         query: cleanQuery,
         useSearchTool: true,
       });
@@ -1030,7 +1010,7 @@ async function executeWebSearch({
       try {
         const fallbackResult = await webSearchClient({
           apiKey,
-          model,
+          model: fallbackModel,
           query: cleanQuery,
           useSearchTool: false,
         });
@@ -1058,7 +1038,7 @@ async function executeWebSearch({
     try {
       const result = await callGeminiWebSearch({
         apiKey,
-        model,
+        model: searchModel,
         query: cleanQuery,
         useSearchTool: true,
         userId,
@@ -1071,7 +1051,7 @@ async function executeWebSearch({
       try {
         const fallbackResult = await callGeminiWebSearch({
           apiKey,
-          model,
+          model: fallbackModel,
           query: cleanQuery,
           useSearchTool: false,
           userId,
@@ -1667,6 +1647,8 @@ async function processMessage({
 
 module.exports = {
   SESSION_TTL_MS,
+  DEFAULT_WEB_SEARCH_MODEL,
+  getWebSearchModel,
   getSession,
   resetSession,
   extractUrlMetadata,

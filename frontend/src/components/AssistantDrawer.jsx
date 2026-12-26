@@ -74,8 +74,8 @@ function renderInlineFormatting(text, keyPrefix) {
   return out;
 }
 
-function renderMessageContent(content, isUser) {
-  const text = String(content || '');
+function renderRichLine(line, isUser, lineKey) {
+  const text = String(line || '');
   const linkClass = isUser
     ? 'underline decoration-indigo-200 underline-offset-2 hover:text-white break-all'
     : 'font-medium text-indigo-600 underline decoration-indigo-400/70 underline-offset-2 hover:text-indigo-500 dark:text-indigo-400 dark:hover:text-indigo-300 break-all';
@@ -88,13 +88,13 @@ function renderMessageContent(content, isUser) {
   for (const match of text.matchAll(tokenRegex)) {
     const start = match.index ?? 0;
     if (start > lastIndex) {
-      parts.push(...renderInlineFormatting(text.slice(lastIndex, start), `pre-${start}`));
+      parts.push(...renderInlineFormatting(text.slice(lastIndex, start), `${lineKey}-pre-${start}`));
     }
 
     if (match[1] && match[2]) {
       parts.push(
         <a
-          key={`md-${start}`}
+          key={`${lineKey}-md-${start}`}
           href={match[2]}
           target="_blank"
           rel="noopener noreferrer"
@@ -109,7 +109,7 @@ function renderMessageContent(content, isUser) {
       const trailing = match[3].slice(cleanedUrl.length);
       parts.push(
         <a
-          key={`url-${start}`}
+          key={`${lineKey}-url-${start}`}
           href={cleanedUrl}
           target="_blank"
           rel="noopener noreferrer"
@@ -125,10 +125,50 @@ function renderMessageContent(content, isUser) {
   }
 
   if (lastIndex < text.length) {
-    parts.push(...renderInlineFormatting(text.slice(lastIndex), `tail-${lastIndex}`));
+    parts.push(...renderInlineFormatting(text.slice(lastIndex), `${lineKey}-tail-${lastIndex}`));
   }
 
   return parts;
+}
+
+function renderMessageContent(content, isUser) {
+  const raw = String(content || '');
+  const lines = raw.split('\n');
+  const hasList = lines.some((l) => /^\s*(?:[-*•]\s+|\d+[.)]\s+)/.test(l));
+
+  if (!hasList) {
+    return renderRichLine(raw, isUser, 'p');
+  }
+
+  return lines.map((line, idx) => {
+    const bulletMatch = line.match(/^\s*[-*•]\s+(.+)$/);
+    if (bulletMatch) {
+      return (
+        <div key={`li-${idx}`} className="flex items-start gap-1.5 pl-1">
+          <span className="mt-[2px] shrink-0 text-[11px] opacity-75">•</span>
+          <span className="min-w-0 flex-1">{renderRichLine(bulletMatch[1], isUser, `b-${idx}`)}</span>
+        </div>
+      );
+    }
+
+    const orderedMatch = line.match(/^\s*(\d+[.)])\s+(.+)$/);
+    if (orderedMatch) {
+      return (
+        <div key={`ol-${idx}`} className="flex items-start gap-1.5 pl-0.5">
+          <span className="shrink-0 font-semibold">{orderedMatch[1]}</span>
+          <span className="min-w-0 flex-1">{renderRichLine(orderedMatch[2], isUser, `o-${idx}`)}</span>
+        </div>
+      );
+    }
+
+    if (line === '') {
+      return <div key={`sp-${idx}`} className="h-2" />;
+    }
+
+    return (
+      <div key={`ln-${idx}`}>{renderRichLine(line, isUser, `l-${idx}`)}</div>
+    );
+  });
 }
 
 function formatCompactTokens(value) {
