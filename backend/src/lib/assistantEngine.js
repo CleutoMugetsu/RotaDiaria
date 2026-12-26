@@ -853,7 +853,7 @@ function detectDirectWebSearchQuery(text) {
 
   // Pattern 3: common real-time factual & price questions
   if (
-    /^(?:qual\s+(?:[eé]\s+)?(?:a\s+|o\s+)?(?:cota[cç][aã]o|pre[cç]o\s+(?:d[eoa]|do|da)|valor\s+(?:d[eoa]|do|da)|selic|previs[aã]o\s+do\s+tempo|clima|temperatura)|quanto\s+(?:t[aá]|est[aá]|custa)\b|pre[cç]o\s+(?:d[eoa]|do|da)\b|(?:[uú]ltimas\s+)?not[ií]cias\s+(?:de|sobre|do|da))\b/i.test(
+    /^(?:qual\s+(?:[eé]\s+)?(?:a\s+|o\s+)?(?:cota[cç][aã]o|pre[cç]o\s+(?:d[eoa]|do|da)|valor\s+(?:d[eoa]|do|da)|selic|previs[aã]o\s+do\s+tempo|clima|temperatura)\b|quanto\s+(?:t[aá]|est[aá]|custa|[eé])(?=\s|$|[?!.,;:])|pre[cç]o\s+(?:d[eoa]|do|da)\b|(?:[uú]ltimas\s+)?not[ií]cias\s+(?:de|sobre|do|da)\b)/i.test(
       stripped
     )
   ) {
@@ -864,7 +864,7 @@ function detectDirectWebSearchQuery(text) {
 }
 
 const PRICE_INTENT_REGEX =
-  /\b(pre[cç]os?|quanto\s+(?:custa|t[aá]|est[aá])|valor(?:es)?|barat[oa]s?|em\s+conta|custos?|faixa\s+de\s+pre[cç]o)\b/i;
+  /\b(?:pre[cç]os?|quanto\s+(?:custa|t[aá]|est[aá]|[eé])(?=\s|$|[?!.,;:])|valor(?:es)?|barat[oa]s?|em\s+conta|custos?|faixa\s+de\s+pre[cç]o)/i;
 
 const BRL_PRICE_REGEX = /R\$\s*\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?|R\$\s*\d+(?:[.,]\d{1,2})?/i;
 
@@ -896,7 +896,7 @@ function extractProductTermForPriceSearch(query) {
   let term = String(query || '')
     .replace(/[?!.,;:]+$/g, '')
     .replace(
-      /\b(qual\s+(?:[eé]\s+)?(?:a\s+|o\s+)?(?:faixa\s+de\s+)?(?:pre[cç]o|valor)(?:\s+m[eé]dio)?|quanto\s+(?:custa|custam|t[aá]|est[aá]|sai|sairia)|me\s+diz\s+(?:o\s+)?(?:pre[cç]o|valor)|pesquis\w*|faixa\s+de\s+pre[cç]o|pre[cç]os?|valores?|valor|mais\s+barat[oa]s?|barat[oa]s?|em\s+conta|custos?|hoje|atualmente|agora|no\s+brasil|em\s+reais|por\s+favor|pfv|pra\s+mim|para\s+mim|a[ií]|ai|r\$)\b/gi,
+      /\b(?:qual\s+(?:[eé]\s+)?(?:a\s+|o\s+)?(?:faixa\s+de\s+)?(?:pre[cç]o|valor)(?:\s+m[eé]dio)?|quanto\s+(?:custa|custam|t[aá]|est[aá]|[eé]|sai|sairia)|me\s+diz\s+(?:o\s+)?(?:pre[cç]o|valor)|pesquis\w*|faixa\s+de\s+pre[cç]o|pre[cç]os?|valores?|valor|mais\s+barat[oa]s?|barat[oa]s?|em\s+conta|custos?|hoje|atualmente|agora|no\s+brasil|em\s+reais|por\s+favor|pfv|pra\s+mim|para\s+mim|a[ií]|ai|r\$)(?=\s|$|[?!.,;:])/gi,
       ' '
     )
     .replace(/\s+/g, ' ')
@@ -969,8 +969,6 @@ function countBrlPriceResults(results = []) {
 const INTERNATIONAL_LISTING_REGEX =
   /\b(compra\s+internacional|envio\s+internacional|importado\s+da\s+china|impostos?\s+de\s+importa[cç][aã]o)\b/i;
 
-const INTERNATIONAL_QUERY_EXCLUSIONS = '-"compra internacional" -"envio internacional"';
-
 function isInternationalListing(item) {
   return INTERNATIONAL_LISTING_REGEX.test(`${item?.title || ''} ${item?.snippet || ''}`);
 }
@@ -984,10 +982,7 @@ function filterDomesticPriceResults(results = []) {
 function buildDomainPriceQuery(cleanProductTerm, domain) {
   const term = String(cleanProductTerm || '').trim();
   const cleanDomain = String(domain || '').trim().toLowerCase();
-  if (cleanDomain.includes('olx.com.br')) {
-    return `${term} preço R$ site:${cleanDomain}`;
-  }
-  return `${term} preço R$ ${INTERNATIONAL_QUERY_EXCLUSIONS} site:${cleanDomain}`;
+  return `${term} preço R$ site:${cleanDomain}`;
 }
 
 function balanceResultsByDomain(
@@ -1283,34 +1278,14 @@ async function searchSearxng(query, maxResults = 6, options = {}) {
 
       const domesticPool = filterDomesticPriceResults(merged);
 
-      // If preferred domains yielded fewer than 2 domestic results with R$, complement with open search
-      if (countBrlPriceResults(domesticPool) < 2) {
-        const openRes = await fetchSearxngOnce(
-          baseUrl,
-          `${effectiveQuery} ${INTERNATIONAL_QUERY_EXCLUSIONS}`,
-          plan,
-          fetchImpl
-        );
+      // If preferred domains returned empty or fewer than 2 domestic results with R$,
+      // complement with a clean open SearXNG search (no site:, inurl:, or quoted exclusions)
+      if (merged.length === 0 || countBrlPriceResults(domesticPool) < 2) {
+        const openRes = await fetchSearxngOnce(baseUrl, effectiveQuery, plan, fetchImpl);
         if (openRes.ok) {
           if (!infobox && openRes.infobox) infobox = openRes.infobox;
           extraResults.push(...openRes.results);
           for (const item of openRes.results) {
-            if (!seen.has(item.url)) {
-              seen.add(item.url);
-              merged.push(item);
-            }
-          }
-        }
-      }
-
-      // Still fewer than 2 direct domestic product URLs -> try targeted inurl query
-      if (filterDomesticPriceResults(merged).filter((r) => isLikelyProductUrl(r.url)).length < 2) {
-        const productQuery = `${cleanProductTerm} inurl:produto OR inurl:oferta OR inurl:dp`;
-        const second = await fetchSearxngOnce(baseUrl, productQuery, plan, fetchImpl);
-        if (second.ok) {
-          if (!infobox && second.infobox) infobox = second.infobox;
-          extraResults.push(...second.results);
-          for (const item of second.results) {
             if (!seen.has(item.url)) {
               seen.add(item.url);
               merged.push(item);
@@ -1329,40 +1304,13 @@ async function searchSearxng(query, maxResults = 6, options = {}) {
       };
     }
 
-    const first = await fetchSearxngOnce(
-      baseUrl,
-      priceIntent ? `${effectiveQuery} ${INTERNATIONAL_QUERY_EXCLUSIONS}` : effectiveQuery,
-      plan,
-      fetchImpl
-    );
+    const first = await fetchSearxngOnce(baseUrl, effectiveQuery, plan, fetchImpl);
     if (!first.ok) {
       return { results: [], infobox: null };
     }
 
     merged = [...first.results];
     infobox = first.infobox;
-
-    if (priceIntent) {
-      const productCount = filterDomesticPriceResults(merged).filter((r) =>
-        isLikelyProductUrl(r.url)
-      ).length;
-      if (productCount < 2) {
-        const productQuery = `${cleanProductTerm} inurl:produto OR inurl:oferta OR inurl:dp`;
-        const second = await fetchSearxngOnce(baseUrl, productQuery, plan, fetchImpl);
-        if (second.ok) {
-          const seen = new Set(merged.map((r) => r.url));
-          for (const item of second.results) {
-            if (!seen.has(item.url)) {
-              seen.add(item.url);
-              merged.push(item);
-            }
-          }
-          if (!infobox && second.infobox) {
-            infobox = second.infobox;
-          }
-        }
-      }
-    }
 
     if (merged.length === 0) {
       continue;
