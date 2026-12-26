@@ -1374,28 +1374,26 @@ function formatWebSearchReply(text, sources = []) {
   return `${baseText}\n\nFontes:\n${lines.join('\n')}`;
 }
 
-async function callGeminiWebSearch({
-  apiKey,
-  model,
+function buildWebSearchSynthesisPrompt({
   query,
   searchResults = [],
   infobox = null,
   priceIntent = false,
-  userId = null,
-  channel = 'web',
 }) {
   const { dateBr, dateIso, timeBr } = getNowInSaoPaulo();
-  const modelName = model || DEFAULT_GEMINI_MODEL;
 
   const synthesisRules =
     searchResults.length > 0 || infobox
       ? priceIntent
         ? [
             'Baseie sua resposta nos resultados de pesquisa fornecidos.',
-            'Como a pergunta envolve PREÇO/VALOR, destaque logo na primeira linha:',
-            'se houver APENAS 1 valor em R$ nos resultados, escreva exatamente "Preço encontrado: R$ X" (NUNCA escreva "R$ X a R$ X");',
-            'se houver 2 ou mais valores distintos em R$, escreva "Faixa encontrada: R$ X a R$ Y".',
-            'Em seguida, liste exemplos concretos no formato "• Modelo/item — Loja — R$ valor" encontrados nos snippets.',
+            'Como a pergunta envolve PREÇO/VALOR, siga rigorosamente estas regras:',
+            '1) Descarte valores claramente fora da realidade do produto pesquisado (ex.: kits, pacotes múltiplos, versões empresariais/corporativas ou preços de outros itens na mesma página de categoria/vitrine).',
+            '2) Sinalize anúncios de usados/classificados (ex.: OLX, Enjoei) adicionando "(usado/classificados)" ao lado do item — e priorize apenas itens novos na faixa principal quando houver lojas varejistas suficientes.',
+            '3) Destaque logo na primeira linha:',
+            'se restar APENAS 1 valor válido em R$, escreva exatamente "Preço encontrado: R$ X" (NUNCA escreva "R$ X a R$ X");',
+            'se houver 2 ou mais valores distintos válidos em R$, escreva "Faixa encontrada: R$ X a R$ Y", calculada estritamente a partir do menor e maior valor listados nos bullet points abaixo (nunca inclua na faixa um valor que não apareça na lista, nem misture usados quando houver itens novos suficientes).',
+            '4) Em seguida, liste exemplos concretos no formato "• Modelo/item — Loja — R$ valor" (adicionando "(usado/classificados)" quando aplicável) encontrados nos snippets.',
             'Evite resumos genéricos de promoções sem preço.',
             'Se os snippets não trouxerem valores suficientes em R$, informe isso de forma transparente e objetiva.',
             'Não liste links no final (eles serão anexados automaticamente).',
@@ -1453,6 +1451,27 @@ async function callGeminiWebSearch({
           }),
         ].join('\n')
       : query;
+
+  return { systemText, userText };
+}
+
+async function callGeminiWebSearch({
+  apiKey,
+  model,
+  query,
+  searchResults = [],
+  infobox = null,
+  priceIntent = false,
+  userId = null,
+  channel = 'web',
+}) {
+  const modelName = model || DEFAULT_GEMINI_MODEL;
+  const { systemText, userText } = buildWebSearchSynthesisPrompt({
+    query,
+    searchResults,
+    infobox,
+    priceIntent,
+  });
 
   let logged = false;
   try {
@@ -2256,6 +2275,7 @@ module.exports = {
   fetchWebSearchBundle,
   fetchWebSearchResults,
   formatWebSearchReply,
+  buildWebSearchSynthesisPrompt,
   executeWebSearch,
   normalizeAudioMimeType,
   transcribeAudio,
