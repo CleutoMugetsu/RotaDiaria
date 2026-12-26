@@ -932,6 +932,154 @@ function isItSearchQuery(text) {
   return IT_INTENT_REGEX.test(String(text || ''));
 }
 
+const NON_PRODUCT_PATH_SEGMENTS = new Set([
+  'busca',
+  'search',
+  'categoria',
+  'categorias',
+  'c',
+  'lista',
+  'b',
+  'anuncios',
+  'promocoes',
+  'ofertas',
+  'departamento',
+  'departamentos',
+]);
+
+const PRODUCT_PATH_SEGMENTS = new Set([
+  'produto',
+  'produtos',
+  'dp',
+  'p',
+  'oferta',
+  'item',
+  'pd',
+]);
+
+const NON_PRODUCT_QUERY_PARAMS = ['q', 'k', 'search', 's'];
+
+function isLikelyProductUrl(rawUrl) {
+  const input = String(rawUrl || '').trim();
+  if (!input) return false;
+
+  let parsed;
+  try {
+    parsed = new URL(input);
+  } catch {
+    return false;
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+
+  const pathname = (parsed.pathname || '/').toLowerCase();
+  const pathAndSearch = `${pathname}${parsed.search || ''}`.toLowerCase();
+  const segments = pathname.split('/').filter(Boolean);
+
+  // Penalize search/listing/category query parameters
+  for (const param of NON_PRODUCT_QUERY_PARAMS) {
+    if (parsed.searchParams.has(param)) return false;
+  }
+
+  // Penalize generic listing/search/category paths
+  if (pathAndSearch.includes('/s?')) return false;
+  if (segments.length > 0 && segments[segments.length - 1] === 's') return false;
+  if (segments.some((seg) => NON_PRODUCT_PATH_SEGMENTS.has(seg))) return false;
+
+  // Prioritize explicit product/offer URL patterns
+  if (pathname.includes('/gp/product/')) return true;
+  if (/mlb-?\d{5,}/i.test(pathname)) return true;
+  if (segments.some((seg) => PRODUCT_PATH_SEGMENTS.has(seg))) return true;
+
+  // Prioritize deep product slugs
+  const hasLongHyphenatedSlug = segments.some(
+    (seg) => seg.length >= 20 && (seg.match(/-/g) || []).length >= 3
+  );
+  if (hasLongHyphenatedSlug) return true;
+
+  const slugWithHyphenOrDigitCount = segments.filter((seg) => /[-0-9]/.test(seg)).length;
+  if (slugWithHyphenOrDigitCount >= 2) return true;
+
+  return false;
+}
+
+function rankPriceSearchResults(results = []) {
+  if (!Array.isArray(results) || results.length === 0) return [];
+  return results
+    .map((item, idx) => {
+      const isProduct = isLikelyProductUrl(item?.url);
+      const hasPrice = BRL_PRICE_REGEX.test(`${item?.title || ''} ${item?.snippet || ''}`);
+      const tier = isProduct ? (hasPrice ? 0 : 1) : hasPrice ? 2 : 3;
+      return { item, idx, tier };
+    })
+    .sort((a, b) => a.tier - b.tier || a.idx - b.idx)
+    .map((entry) => entry.item);
+}
+
+async function fetchSearxngOnce(baseUrl, queryText, plan, fetchImpl) {
+  const params = new URLSearchParams({
+    q: queryText,
+    format: 'json',
+    language: 'pt-BR',
+    categories: plan.categories,
+  });
+  if (plan.time_range) {
+    params.set('time_range', plan.time_range);
+  }
+
+  const endpoint = `${baseUrl}/search?${params.toString()}`;
+  try {
+    const res = await fetchImpl(
+      endpoint,
+      {
+        headers: {
+          'User-Agent': WEB_SEARCH_USER_AGENT,
+          Accept: 'application/json',
+        },
+      },
+      5000
+    );
+
+    if (!res.ok) {
+      console.warn(`[WebSearch][SearXNG] HTTP ${res.status} em ${endpoint}`);
+      return { ok: false, results: [], infobox: null };
+    }
+
+    const data = await res.json();
+    const rawResults = Array.isArray(data?.results) ? data.results : [];
+    const seen = new Set();
+    const parsed = [];
+
+    for (const item of rawResults) {
+      const url = String(item?.url || '').trim();
+      if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) continue;
+      seen.add(url);
+      parsed.push({
+        title: stripHtmlTags(item?.title || url) || url,
+        snippet: stripHtmlTags(item?.content || item?.snippet || ''),
+        url,
+      });
+    }
+
+    const rawInfobox = Array.isArray(data?.infoboxes) ? data.infoboxes[0] : null;
+    const infobox =
+      rawInfobox && (rawInfobox.infobox || rawInfobox.content)
+        ? {
+            title: stripHtmlTags(rawInfobox.infobox || ''),
+            content: stripHtmlTags(rawInfobox.content || ''),
+            url: Array.isArray(rawInfobox.urls) && rawInfobox.urls[0]?.url
+              ? String(rawInfobox.urls[0].url)
+              : '',
+          }
+        : null;
+
+    return { ok: true, results: parsed, infobox };
+  } catch (err) {
+    console.warn(`[WebSearch][SearXNG] Falha em ${endpoint}: ${err.message}`);
+    return { ok: false, results: [], infobox: null };
+  }
+}
+
 async function searchSearxng(query, maxResults = 6, options = {}) {
   const { url: baseUrl } = options?.baseUrl !== undefined
     ? { url: String(options.baseUrl || '').trim().replace(/\/+$/, '') }
@@ -942,8 +1090,9 @@ async function searchSearxng(query, maxResults = 6, options = {}) {
   }
 
   const priceIntent = isPriceSearchQuery(query) && !isFinancialQuoteQuery(query);
+  const cleanProductTerm = priceIntent ? extractProductTermForPriceSearch(query) : '';
   const effectiveQuery = priceIntent
-    ? buildPriceSearchQuery(extractProductTermForPriceSearch(query))
+    ? buildPriceSearchQuery(cleanProductTerm)
     : String(query || '').trim();
 
   const isNews = !priceIntent && isNewsSearchQuery(query);
@@ -961,89 +1110,44 @@ async function searchSearxng(query, maxResults = 6, options = {}) {
   const fetchImpl = options?.fetchImpl || fetchWithTimeout;
 
   for (const plan of attemptPlans) {
-    const params = new URLSearchParams({
-      q: effectiveQuery,
-      format: 'json',
-      language: 'pt-BR',
-      categories: plan.categories,
-    });
-    if (plan.time_range) {
-      params.set('time_range', plan.time_range);
-    }
-
-    const endpoint = `${baseUrl}/search?${params.toString()}`;
-    try {
-      const res = await fetchImpl(
-        endpoint,
-        {
-          headers: {
-            'User-Agent': WEB_SEARCH_USER_AGENT,
-            Accept: 'application/json',
-          },
-        },
-        5000
-      );
-
-      if (!res.ok) {
-        console.warn(`[WebSearch][SearXNG] HTTP ${res.status} em ${endpoint}`);
-        return { results: [], infobox: null };
-      }
-
-      const data = await res.json();
-      const rawResults = Array.isArray(data?.results) ? data.results : [];
-      const seen = new Set();
-      const parsed = [];
-
-      for (const item of rawResults) {
-        const url = String(item?.url || '').trim();
-        if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) continue;
-        seen.add(url);
-        parsed.push({
-          title: stripHtmlTags(item?.title || url) || url,
-          snippet: stripHtmlTags(item?.content || item?.snippet || ''),
-          url,
-        });
-      }
-
-      if (parsed.length === 0) {
-        continue;
-      }
-
-      // Prioritize snippets containing R$ values on price searches
-      let finalResults = parsed;
-      if (priceIntent) {
-        const withPrice = [];
-        const withoutPrice = [];
-        for (const r of parsed) {
-          if (BRL_PRICE_REGEX.test(`${r.title} ${r.snippet}`)) {
-            withPrice.push(r);
-          } else {
-            withoutPrice.push(r);
-          }
-        }
-        finalResults = [...withPrice, ...withoutPrice];
-      }
-
-      const rawInfobox = Array.isArray(data?.infoboxes) ? data.infoboxes[0] : null;
-      const infobox =
-        rawInfobox && (rawInfobox.infobox || rawInfobox.content)
-          ? {
-              title: stripHtmlTags(rawInfobox.infobox || ''),
-              content: stripHtmlTags(rawInfobox.content || ''),
-              url: Array.isArray(rawInfobox.urls) && rawInfobox.urls[0]?.url
-                ? String(rawInfobox.urls[0].url)
-                : '',
-            }
-          : null;
-
-      return {
-        results: finalResults.slice(0, maxResults),
-        infobox,
-      };
-    } catch (err) {
-      console.warn(`[WebSearch][SearXNG] Falha em ${endpoint}: ${err.message}`);
+    const first = await fetchSearxngOnce(baseUrl, effectiveQuery, plan, fetchImpl);
+    if (!first.ok) {
       return { results: [], infobox: null };
     }
+
+    let merged = [...first.results];
+    let infobox = first.infobox;
+
+    if (priceIntent) {
+      const productCount = merged.filter((r) => isLikelyProductUrl(r.url)).length;
+      if (productCount < 2) {
+        const productQuery = `${cleanProductTerm} inurl:produto OR inurl:oferta OR inurl:dp`;
+        const second = await fetchSearxngOnce(baseUrl, productQuery, plan, fetchImpl);
+        if (second.ok) {
+          const seen = new Set(merged.map((r) => r.url));
+          for (const item of second.results) {
+            if (!seen.has(item.url)) {
+              seen.add(item.url);
+              merged.push(item);
+            }
+          }
+          if (!infobox && second.infobox) {
+            infobox = second.infobox;
+          }
+        }
+      }
+    }
+
+    if (merged.length === 0) {
+      continue;
+    }
+
+    const finalResults = priceIntent ? rankPriceSearchResults(merged) : merged;
+
+    return {
+      results: finalResults.slice(0, maxResults),
+      infobox,
+    };
   }
 
   return { results: [], infobox: null };
@@ -1244,17 +1348,8 @@ async function fetchWebSearchBundle(query, maxResults = 6, options = {}) {
       }
 
       if (combinedDeals.length > 0) {
-        const withPrice = [];
-        const withoutPrice = [];
-        for (const r of combinedDeals) {
-          if (BRL_PRICE_REGEX.test(`${r?.title || ''} ${r?.snippet || ''}`)) {
-            withPrice.push(r);
-          } else {
-            withoutPrice.push(r);
-          }
-        }
         return {
-          results: [...withPrice, ...withoutPrice].slice(0, maxResults),
+          results: rankPriceSearchResults(combinedDeals).slice(0, maxResults),
           infobox: null,
           engine: 'duckduckgo',
         };
@@ -1393,10 +1488,12 @@ function buildWebSearchSynthesisPrompt({
             '3) Destaque logo na primeira linha:',
             'se restar APENAS 1 valor válido em R$, escreva exatamente "Preço encontrado: R$ X" (NUNCA escreva "R$ X a R$ X");',
             'se houver 2 ou mais valores distintos válidos em R$, escreva "Faixa encontrada: R$ X a R$ Y", calculada estritamente a partir do menor e maior valor listados nos bullet points abaixo (nunca inclua na faixa um valor que não apareça na lista, nem misture usados quando houver itens novos suficientes).',
-            '4) Em seguida, liste exemplos concretos no formato "• Modelo/item — Loja — R$ valor" (adicionando "(usado/classificados)" quando aplicável) encontrados nos snippets.',
+            '4) Em seguida, liste exemplos concretos com o link clicável direto do produto no formato "• [Nome do Produto](URL_EXATA) — Loja — R$ valor" (adicionando "(usado/classificados)" quando for OLX/Enjoei).',
+            '5) Priorize itens marcados como "Tipo: produto"; se só houver link de "Tipo: busca/categoria", indique "(página de busca)" ao lado do item.',
+            '6) NUNCA invente, encurte ou altere URLs — use estritamente as URLs exatas fornecidas nos resultados abaixo.',
             'Evite resumos genéricos de promoções sem preço.',
             'Se os snippets não trouxerem valores suficientes em R$, informe isso de forma transparente e objetiva.',
-            'Não liste links no final (eles serão anexados automaticamente).',
+            'Não liste uma seção separada de links/fontes no final (ela será anexada automaticamente).',
           ].join(' ')
         : 'Baseie sua resposta nos resultados de pesquisa fornecidos. Não liste links no final (eles serão anexados automaticamente).'
       : 'Responda com seu conhecimento geral de forma concisa.';
@@ -1445,7 +1542,10 @@ function buildWebSearchSynthesisPrompt({
                 ? ` | Preço: ${formatBRL(r.price)}`
                 : '';
             const storeLabel = r?.store ? ` | Loja: ${r.store}` : '';
-            return `[${i + 1}] ${r.title}${storeLabel}${priceLabel} | ${r.url}\n${
+            const typeLabel = priceIntent
+              ? ` | Tipo: ${isLikelyProductUrl(r?.url) ? 'produto' : 'busca/categoria'}`
+              : '';
+            return `[${i + 1}] ${r.title}${typeLabel}${storeLabel}${priceLabel} | ${r.url}\n${
               r.snippet || ''
             }`.trim();
           }),
@@ -2268,6 +2368,8 @@ module.exports = {
   buildPriceSearchQuery,
   buildPriceDealsQuery,
   buildPriceComparatorQuery,
+  isLikelyProductUrl,
+  rankPriceSearchResults,
   searchSearxng,
   parseDuckDuckGoHtml,
   searchDuckDuckGo,
