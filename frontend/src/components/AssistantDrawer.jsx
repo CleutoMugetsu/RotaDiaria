@@ -4,6 +4,7 @@ import {
   Bot,
   Globe,
   Loader2,
+  Mic,
   Send,
   ShoppingBag,
   Sparkles,
@@ -116,6 +117,43 @@ function getUsageBarColor(percent) {
   return 'bg-indigo-500';
 }
 
+function formatDuration(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0));
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+function pickSupportedAudioMimeType() {
+  if (typeof window === 'undefined' || typeof window.MediaRecorder === 'undefined') {
+    return '';
+  }
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4',
+    'audio/ogg;codecs=opus',
+    'audio/ogg',
+  ];
+  for (const mime of candidates) {
+    try {
+      if (window.MediaRecorder.isTypeSupported(mime)) return mime;
+    } catch {
+      // ignore unsupported check errors
+    }
+  }
+  return '';
+}
+
+function extensionFromMime(mime) {
+  const base = String(mime || '').split(';')[0].toLowerCase();
+  if (base.includes('mp4')) return 'm4a';
+  if (base.includes('ogg')) return 'ogg';
+  if (base.includes('mpeg') || base.includes('mp3')) return 'mp3';
+  if (base.includes('wav')) return 'wav';
+  return 'webm';
+}
+
 function formatTime(value) {
   if (!value) return '';
   const normalized = value.includes('T') ? value : `${value.replace(' ', 'T')}Z`;
@@ -133,11 +171,33 @@ export default function AssistantDrawer({ isOpen, onClose, onOpenSettings, isAdm
   const [usage, setUsage] = useState(null);
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
+  const [sendingAudio, setSendingAudio] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
   const [clearing, setClearing] = useState(false);
   const [input, setInput] = useState('');
   const [error, setError] = useState('');
   const endRef = useRef(null);
   const textareaRef = useRef(null);
+  const mediaRecorderRef = useRef(null);
+  const mediaStreamRef = useRef(null);
+  const audioChunksRef = useRef([]);
+  const recordTimerRef = useRef(null);
+  const cancelAudioRef = useRef(false);
+
+  const stopStreamAndTimer = useCallback(() => {
+    if (recordTimerRef.current) {
+      clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+    setRecording(false);
+    setRecordSeconds(0);
+  }, []);
 
   const loadMessages = useCallback(async () => {
     try {
@@ -169,8 +229,17 @@ export default function AssistantDrawer({ isOpen, onClose, onOpenSettings, isAdm
     return () => {
       window.removeEventListener('keydown', handleEsc);
       clearTimeout(focusTimer);
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        cancelAudioRef.current = true;
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+      stopStreamAndTimer();
     };
-  }, [isOpen, loadMessages, onClose]);
+  }, [isOpen, loadMessages, onClose, stopStreamAndTimer]);
 
   useEffect(() => {
     if (isOpen) {
@@ -240,6 +309,118 @@ export default function AssistantDrawer({ isOpen, onClose, onOpenSettings, isAdm
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSend();
+    }
+  }
+
+  async function handleStartRecording() {
+    if (sending || recording) return;
+    setError('');
+
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getUserMedia !== 'function' ||
+      typeof window.MediaRecorder === 'undefined'
+    ) {
+      setError(
+        'Gravação de áudio não suportada neste navegador/endereço. Use localhost ou HTTPS.'
+      );
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferredMime = pickSupportedAudioMimeType();
+      const recorder = preferredMime
+        ? new window.MediaRecorder(stream, { mimeType: preferredMime })
+        : new window.MediaRecorder(stream);
+
+      mediaStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+      audioChunksRef.current = [];
+      cancelAudioRef.current = false;
+
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        const shouldCancel = cancelAudioRef.current;
+        const mimeType = recorder.mimeType || preferredMime || 'audio/webm';
+        const chunks = audioChunksRef.current;
+        audioChunksRef.current = [];
+        stopStreamAndTimer();
+
+        if (shouldCancel || chunks.length === 0) return;
+
+        const blob = new Blob(chunks, { type: mimeType });
+        if (blob.size === 0) return;
+
+        const ext = extensionFromMime(mimeType);
+        setSending(true);
+        setSendingAudio(true);
+        setError('');
+        try {
+          const res = await api.sendAssistantAudio(blob, `audio-${Date.now()}.${ext}`);
+          setMessages((prev) => [...prev, res.userMessage, res.assistantMessage]);
+          if (res?.usage) setUsage(res.usage);
+          if (res?.created_type) {
+            window.dispatchEvent(
+              new CustomEvent('rotina:data-updated', { detail: res.created_type })
+            );
+          }
+        } catch (err) {
+          setError(err.message || 'Erro ao transcrever e processar o áudio.');
+        } finally {
+          setSending(false);
+          setSendingAudio(false);
+          setTimeout(() => textareaRef.current?.focus(), 40);
+        }
+      };
+
+      recorder.start(250);
+      setRecording(true);
+      setRecordSeconds(0);
+      recordTimerRef.current = setInterval(() => {
+        setRecordSeconds((s) => s + 1);
+      }, 1000);
+    } catch (err) {
+      stopStreamAndTimer();
+      if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
+        setError(
+          'Permissão do microfone negada. Libere o acesso nas configurações do navegador.'
+        );
+      } else {
+        setError('Não foi possível acessar o microfone neste dispositivo.');
+      }
+    }
+  }
+
+  function handleCancelRecording() {
+    cancelAudioRef.current = true;
+    const rec = mediaRecorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      try {
+        rec.stop();
+      } catch {
+        stopStreamAndTimer();
+      }
+    } else {
+      stopStreamAndTimer();
+    }
+  }
+
+  function handleSendRecording() {
+    cancelAudioRef.current = false;
+    const rec = mediaRecorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      try {
+        rec.stop();
+      } catch {
+        stopStreamAndTimer();
+      }
     }
   }
 
@@ -442,7 +623,14 @@ export default function AssistantDrawer({ isOpen, onClose, onOpenSettings, isAdm
                         <span>{badgeInfo.label}</span>
                       </div>
                     )}
-                    <div>{renderMessageContent(msg.content, isUser)}</div>
+                    {isUser && msg.meta?.input_type === 'audio' ? (
+                      <div className="flex items-start gap-1.5">
+                        <Mic className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-200" />
+                        <div>{renderMessageContent(msg.content, isUser)}</div>
+                      </div>
+                    ) : (
+                      <div>{renderMessageContent(msg.content, isUser)}</div>
+                    )}
                   </div>
                   <span className="mt-1 px-1 text-[10px] text-slate-400">
                     {formatTime(msg.created_at)}
@@ -456,7 +644,7 @@ export default function AssistantDrawer({ isOpen, onClose, onOpenSettings, isAdm
             <div className="flex items-start">
               <div className="inline-flex items-center gap-2 rounded-2xl rounded-bl-md border border-slate-200 bg-slate-100 px-3.5 py-2.5 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-800/90 dark:text-slate-300">
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500" />
-                <span>Digitando...</span>
+                <span>{sendingAudio ? 'Transcrevendo e processando...' : 'Digitando...'}</span>
               </div>
             </div>
           )}
@@ -473,34 +661,78 @@ export default function AssistantDrawer({ isOpen, onClose, onOpenSettings, isAdm
 
         {/* Composer */}
         <div className="shrink-0 border-t border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/50">
-          <div className="flex items-end gap-2">
-            <textarea
-              ref={textareaRef}
-              rows={1}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="Escreva uma mensagem... (Enter envia)"
-              disabled={sending}
-              className="max-h-28 min-h-[40px] flex-1 resize-none rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder-slate-500"
-            />
-            <button
-              type="button"
-              onClick={() => handleSend()}
-              disabled={sending || !input.trim()}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm shadow-indigo-500/25 transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-45"
-              aria-label="Enviar mensagem"
-              title="Enviar (Enter)"
-            >
-              {sending ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Send className="h-4 w-4" />
-              )}
-            </button>
-          </div>
+          {recording ? (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2">
+              <div className="flex items-center gap-2 text-sm font-medium text-red-600 dark:text-red-300">
+                <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" />
+                <span>Gravando</span>
+                <span className="font-mono text-xs tabular-nums">
+                  {formatDuration(recordSeconds)}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleCancelRecording}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                  title="Cancelar gravação"
+                  aria-label="Cancelar gravação"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSendRecording}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg bg-indigo-600 px-3 text-xs font-medium text-white shadow-sm shadow-indigo-500/25 transition hover:bg-indigo-500"
+                  title="Enviar áudio"
+                  aria-label="Enviar áudio"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  Enviar
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-end gap-2">
+              <textarea
+                ref={textareaRef}
+                rows={1}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder="Escreva uma mensagem... (Enter envia)"
+                disabled={sending}
+                className="max-h-28 min-h-[40px] flex-1 resize-none rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder-slate-500"
+              />
+              <button
+                type="button"
+                onClick={handleStartRecording}
+                disabled={sending}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-600 transition hover:border-indigo-400 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-indigo-500/60 dark:hover:text-indigo-400"
+                aria-label="Gravar áudio"
+                title="Gravar mensagem de voz"
+              >
+                <Mic className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSend()}
+                disabled={sending || !input.trim()}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm shadow-indigo-500/25 transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-45"
+                aria-label="Enviar mensagem"
+                title="Enviar (Enter)"
+              >
+                {sending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Send className="h-4 w-4" />
+                )}
+              </button>
+            </div>
+          )}
           <p className="mt-1.5 px-1 text-[10px] text-slate-400">
-            Enter envia · Shift+Enter quebra linha · /limpar reinicia a sessão
+            Enter envia · Shift+Enter quebra linha · Microfone grava áudio · /limpar reinicia
           </p>
         </div>
       </aside>

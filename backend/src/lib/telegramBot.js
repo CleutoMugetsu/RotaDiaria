@@ -1,6 +1,8 @@
 const { db } = require('../db');
 const { getTelegramConfig } = require('./appConfig');
-const { processMessage, resetSession } = require('./assistantEngine');
+const { processMessage, resetSession, transcribeAudio } = require('./assistantEngine');
+
+const MAX_TELEGRAM_AUDIO_BYTES = 10 * 1024 * 1024;
 
 let pollingActive = false;
 let pollAbortController = null;
@@ -80,11 +82,45 @@ async function sendTelegramMessage(token, chatId, text) {
   }
 }
 
+async function downloadTelegramFile(token, fileId) {
+  const infoRes = await fetch(
+    `https://api.telegram.org/bot${encodeURIComponent(token)}/getFile?file_id=${encodeURIComponent(fileId)}`
+  );
+  if (!infoRes.ok) {
+    throw new Error(`Falha ao obter metadados do áudio (HTTP ${infoRes.status}).`);
+  }
+  const info = await infoRes.json();
+  const filePath = info?.result?.file_path;
+  if (!filePath) {
+    throw new Error('Telegram não retornou o caminho do arquivo de áudio.');
+  }
+  if (info?.result?.file_size && info.result.file_size > MAX_TELEGRAM_AUDIO_BYTES) {
+    throw new Error('Áudio muito grande (limite de 10 MB).');
+  }
+
+  const fileRes = await fetch(
+    `https://api.telegram.org/file/bot${encodeURIComponent(token)}/${filePath}`
+  );
+  if (!fileRes.ok) {
+    throw new Error(`Falha ao baixar áudio do Telegram (HTTP ${fileRes.status}).`);
+  }
+  const arrayBuf = await fileRes.arrayBuffer();
+  const buffer = Buffer.from(arrayBuf);
+  if (buffer.length > MAX_TELEGRAM_AUDIO_BYTES) {
+    throw new Error('Áudio muito grande (limite de 10 MB).');
+  }
+  return buffer;
+}
+
 async function handleIncomingUpdate(token, update, allowedChatIds, configuredUserId) {
   const message = update?.message;
-  const text = typeof message?.text === 'string' ? message.text.trim() : '';
   const chatId = message?.chat?.id;
-  if (!chatId || !text) return;
+  if (!chatId) return;
+
+  const text = typeof message?.text === 'string' ? message.text.trim() : '';
+  const voice = message?.voice || null;
+  const audio = message?.audio || null;
+  if (!text && !voice && !audio) return;
 
   const chatIdStr = String(chatId);
   if (allowedChatIds.length > 0 && !allowedChatIds.includes(chatIdStr)) {
@@ -96,7 +132,7 @@ async function handleIncomingUpdate(token, update, allowedChatIds, configuredUse
     return;
   }
 
-  if (/^\/(start|ajuda|help)$/i.test(text)) {
+  if (text && /^\/(start|ajuda|help)$/i.test(text)) {
     resetSession(`tg:${chatIdStr}`);
     await sendTelegramMessage(
       token,
@@ -109,6 +145,7 @@ async function handleIncomingUpdate(token, update, allowedChatIds, configuredUse
         '• Compras Futuras: envie um link de produto ou "Quero comprar um fone de 250"',
         '• Chamados: "Abrir chamado: revisar backup amanhã"',
         '• Pesquisa na Web: "/pesquisar cotação do dólar hoje"',
+        '• Áudio / Voz: envie uma nota de voz que eu transcrevo e executo!',
         '',
         `Seu Chat ID: ${chatIdStr}`,
         'Envie /cancelar para limpar a memória da conversa.',
@@ -124,6 +161,38 @@ async function handleIncomingUpdate(token, update, allowedChatIds, configuredUse
       chatId,
       'Nenhum usuário cadastrado no Rotina para vincular este comando.'
     );
+    return;
+  }
+
+  // Handle voice notes and audio files
+  if (!text && (voice || audio)) {
+    const fileId = voice?.file_id || audio?.file_id;
+    const mimeType = voice ? voice.mime_type || 'audio/ogg' : audio?.mime_type || 'audio/mpeg';
+    try {
+      const buffer = await downloadTelegramFile(token, fileId);
+      const transcript = await transcribeAudio(buffer, mimeType, userId, 'telegram');
+      if (!transcript || !transcript.trim()) {
+        await sendTelegramMessage(
+          token,
+          chatId,
+          'Não consegui identificar fala clara neste áudio.'
+        );
+        return;
+      }
+      const result = await processMessage({
+        userId,
+        sessionKey: `tg:${chatIdStr}`,
+        text: transcript,
+      });
+      await sendTelegramMessage(token, chatId, `🎙️ "${transcript}"\n\n${result.reply}`);
+    } catch (err) {
+      console.error('[TelegramBot] Erro ao processar áudio:', err.message);
+      await sendTelegramMessage(
+        token,
+        chatId,
+        `Não foi possível processar seu áudio agora: ${err.message}`
+      );
+    }
     return;
   }
 

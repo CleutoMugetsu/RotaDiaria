@@ -596,6 +596,166 @@ function parseJsonResponse(rawText) {
   return JSON.parse(cleaned);
 }
 
+/* ==================== Audio Transcription (Gemini inlineData) ==================== */
+
+const SUPPORTED_AUDIO_MIME_TYPES = new Set([
+  'audio/webm',
+  'audio/ogg',
+  'audio/mp4',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/x-m4a',
+  'audio/m4a',
+  'audio/aac',
+  'audio/flac',
+]);
+
+function normalizeAudioMimeType(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  const base = raw.split(';')[0].trim().toLowerCase();
+  if (!SUPPORTED_AUDIO_MIME_TYPES.has(base)) return '';
+  if (base === 'audio/x-m4a' || base === 'audio/m4a') return 'audio/mp4';
+  if (base === 'audio/x-wav') return 'audio/wav';
+  if (base === 'audio/mp3') return 'audio/mpeg';
+  return base;
+}
+
+async function transcribeAudio(buffer, mimeType, userId = null, channel = 'web', options = {}) {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+    throw new Error('Arquivo de áudio vazio ou inválido.');
+  }
+  const normalizedMime = normalizeAudioMimeType(mimeType);
+  if (!normalizedMime) {
+    throw new Error(
+      `Formato de áudio não suportado (${mimeType || 'desconhecido'}). Use WebM, OGG, MP4, MP3 ou WAV.`
+    );
+  }
+
+  const { apiKey, model } = getGeminiConfig();
+  const safeChannel = channel === 'telegram' ? 'telegram' : 'web';
+
+  if (options?.transcribeClient) {
+    const mockRes = await options.transcribeClient({
+      buffer,
+      mimeType: normalizedMime,
+      apiKey,
+      model,
+      userId,
+      channel: safeChannel,
+    });
+    const text =
+      typeof mockRes === 'string'
+        ? mockRes.trim()
+        : String(mockRes?.text || '').trim();
+    logAiUsage({
+      userId,
+      channel: safeChannel,
+      model: mockRes?.model || model,
+      usageMetadata: mockRes?.usageMetadata || null,
+      status: text ? 'ok' : 'error',
+    });
+    return text;
+  }
+
+  if (!apiKey) {
+    throw new Error(
+      'Chave da API do Google Gemini não configurada. Acesse Ajustes → Integrações (admin).'
+    );
+  }
+
+  const candidates = Array.from(
+    new Set([model || DEFAULT_GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-2.0-flash'])
+  );
+  const base64Audio = buffer.toString('base64');
+
+  let lastError = null;
+  for (const modelName of candidates) {
+    let logged = false;
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        modelName
+      )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: 'Transcreva fielmente o áudio a seguir em português do Brasil. Retorne APENAS o texto transcrito, sem comentários, sem aspas e sem formatação markdown.',
+                },
+                {
+                  inlineData: {
+                    mimeType: normalizedMime,
+                    data: base64Audio,
+                  },
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.0,
+          },
+        }),
+      });
+
+      const bodyText = await response.text();
+      if (!response.ok) {
+        logAiUsage({
+          userId,
+          channel: safeChannel,
+          model: modelName,
+          status: response.status === 429 ? 'rate_limited' : 'error',
+        });
+        logged = true;
+        let msg = `Gemini HTTP ${response.status}`;
+        try {
+          const parsedErr = JSON.parse(bodyText);
+          if (parsedErr?.error?.message) msg = parsedErr.error.message;
+        } catch {
+          // keep default msg
+        }
+        throw new Error(msg);
+      }
+
+      const data = JSON.parse(bodyText);
+      const text = data?.candidates?.[0]?.content?.parts
+        ?.map((p) => p?.text || '')
+        .join('')
+        .trim();
+
+      logAiUsage({
+        userId,
+        channel: safeChannel,
+        model: modelName,
+        usageMetadata: data?.usageMetadata || null,
+        status: text ? 'ok' : 'error',
+      });
+      logged = true;
+
+      if (text) return text;
+      throw new Error(`Modelo ${modelName} não retornou transcrição.`);
+    } catch (err) {
+      if (!logged) {
+        logAiUsage({
+          userId,
+          channel: safeChannel,
+          model: modelName,
+          status: 'error',
+        });
+      }
+      lastError = err;
+    }
+  }
+
+  throw lastError || new Error('Não foi possível transcrever o áudio no Google Gemini.');
+}
+
 /* ==================== Real-time Web Search (Google Search Grounding) ==================== */
 
 function extractGroundingSources(candidate, maxSources = 5) {
@@ -1427,6 +1587,8 @@ module.exports = {
   extractGroundingSources,
   formatWebSearchReply,
   executeWebSearch,
+  normalizeAudioMimeType,
+  transcribeAudio,
   logAiUsage,
   getModelLimits,
   getUsageSummary,

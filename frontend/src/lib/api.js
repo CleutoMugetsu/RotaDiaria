@@ -294,6 +294,37 @@ export const api = {
   getAssistantUsage: () => request('/assistant/usage'),
   sendAssistantMessage: (text) =>
     request('/assistant/message', { method: 'POST', body: { text } }),
+  sendAssistantAudio: async (blob, filename = 'audio.webm') => {
+    const token = getAuthToken();
+    const formData = new FormData();
+    formData.append('audio', blob, filename);
+
+    const response = await fetch(`${API_BASE}/assistant/audio`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+
+    const text = await response.text();
+    let data = null;
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = null;
+      }
+    }
+
+    if (response.status === 401 && unauthorizedHandler) {
+      unauthorizedHandler();
+    }
+
+    if (!response.ok) {
+      throw new Error(data?.error || `Erro ao enviar áudio (${response.status}).`);
+    }
+
+    return data;
+  },
   clearAssistantMessages: () => request('/assistant/messages', { method: 'DELETE' }),
 
   // Finance: Accounts
