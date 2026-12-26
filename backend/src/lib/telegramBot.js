@@ -22,16 +22,59 @@ function resolveTargetUserId(configuredUserId) {
   return first ? first.id : null;
 }
 
+function escapeHtml(value) {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function formatForTelegramHtml(text) {
+  const input = String(text || '');
+  const mdLinkRegex = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;
+  let result = '';
+  let lastIndex = 0;
+
+  for (const match of input.matchAll(mdLinkRegex)) {
+    const start = match.index ?? 0;
+    result += escapeHtml(input.slice(lastIndex, start));
+    const label = escapeHtml(match[1]);
+    const href = escapeHtml(match[2]);
+    result += `<a href="${href}">${label}</a>`;
+    lastIndex = start + match[0].length;
+  }
+
+  result += escapeHtml(input.slice(lastIndex));
+  return result;
+}
+
 async function sendTelegramMessage(token, chatId, text) {
+  const trimmed = String(text || '').slice(0, 4000);
+  const endpoint = `https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`;
   try {
-    await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`, {
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         chat_id: chatId,
-        text: String(text || '').slice(0, 4000),
+        text: formatForTelegramHtml(trimmed),
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
       }),
     });
+
+    if (!res.ok) {
+      // Safe plain-text fallback if Telegram rejects HTML entities
+      await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text: trimmed,
+        }),
+      });
+    }
   } catch (err) {
     console.warn('[TelegramBot] Erro ao enviar mensagem:', err.message);
   }
@@ -65,6 +108,7 @@ async function handleIncomingUpdate(token, update, allowedChatIds, configuredUse
         '• Financeiro: "Gastei 45 no mercado no Pix" ou "Comprei tênis 300 em 3x no Nubank"',
         '• Compras Futuras: envie um link de produto ou "Quero comprar um fone de 250"',
         '• Chamados: "Abrir chamado: revisar backup amanhã"',
+        '• Pesquisa na Web: "/pesquisar cotação do dólar hoje"',
         '',
         `Seu Chat ID: ${chatIdStr}`,
         'Envie /cancelar para limpar a memória da conversa.',
@@ -203,4 +247,5 @@ module.exports = {
   stopTelegramBot,
   reloadTelegramBot,
   getTelegramBotStatus,
+  formatForTelegramHtml,
 };

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Bot,
+  Globe,
   Loader2,
   Send,
   ShoppingBag,
@@ -38,6 +39,63 @@ const CREATED_BADGES = {
       'bg-amber-500/15 text-amber-700 border-amber-500/30 dark:text-amber-300',
   },
 };
+
+function renderMessageContent(content, isUser) {
+  const text = String(content || '');
+  const linkClass = isUser
+    ? 'underline decoration-indigo-200 underline-offset-2 hover:text-white break-all'
+    : 'font-medium text-indigo-600 underline decoration-indigo-400/70 underline-offset-2 hover:text-indigo-500 dark:text-indigo-400 dark:hover:text-indigo-300 break-all';
+
+  // Matches Markdown links [Label](https://...) or standalone URLs (https://...)
+  const tokenRegex = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>()]+)/g;
+  const parts = [];
+  let lastIndex = 0;
+
+  for (const match of text.matchAll(tokenRegex)) {
+    const start = match.index ?? 0;
+    if (start > lastIndex) {
+      parts.push(text.slice(lastIndex, start));
+    }
+
+    if (match[1] && match[2]) {
+      parts.push(
+        <a
+          key={`md-${start}`}
+          href={match[2]}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={linkClass}
+        >
+          {match[1]}
+        </a>
+      );
+    } else if (match[3]) {
+      // Avoid including trailing sentence punctuation in auto-linked URLs
+      const cleanedUrl = match[3].replace(/[.,;:!?]+$/, '');
+      const trailing = match[3].slice(cleanedUrl.length);
+      parts.push(
+        <a
+          key={`url-${start}`}
+          href={cleanedUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={linkClass}
+        >
+          {cleanedUrl}
+        </a>
+      );
+      if (trailing) parts.push(trailing);
+    }
+
+    lastIndex = start + match[0].length;
+  }
+
+  if (lastIndex < text.length) {
+    parts.push(text.slice(lastIndex));
+  }
+
+  return parts;
+}
 
 function formatTime(value) {
   if (!value) return '';
@@ -281,7 +339,14 @@ export default function AssistantDrawer({ isOpen, onClose, onOpenSettings, isAdm
               const isUser = msg.role === 'user';
               const badgeInfo = !isUser && msg.meta?.created_type
                 ? CREATED_BADGES[msg.meta.created_type]
-                : null;
+                : !isUser && msg.meta?.action === 'web_search'
+                  ? {
+                      label: 'Pesquisa na web',
+                      icon: Globe,
+                      className:
+                        'bg-sky-500/15 text-sky-700 border-sky-500/30 dark:text-sky-300',
+                    }
+                  : null;
               const BadgeIcon = badgeInfo?.icon;
 
               return (
@@ -304,7 +369,7 @@ export default function AssistantDrawer({ isOpen, onClose, onOpenSettings, isAdm
                         <span>{badgeInfo.label}</span>
                       </div>
                     )}
-                    <div>{msg.content}</div>
+                    <div>{renderMessageContent(msg.content, isUser)}</div>
                   </div>
                   <span className="mt-1 px-1 text-[10px] text-slate-400">
                     {formatTime(msg.created_at)}

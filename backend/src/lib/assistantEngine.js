@@ -364,15 +364,21 @@ Data/hora atual (America/Sao_Paulo): ${dateBr} às ${timeBr} (ISO: ${dateIso})
    - due_date: formato YYYY-MM-DD (calcule com base em ${dateIso} se disser "hoje", "amanhã", etc.) ou null.
    - category_id e category_name: escolha entre as categorias de chamados listadas acima.
 
-5) **ask_clarification**: quando faltar informação crítica para concluir uma ação.
-6) **chat**: cumprimentos, dúvidas gerais ou conversa rápida.
+5) **web_search** (pesquisa na internet em tempo real):
+   - Use quando o usuário perguntar sobre fatos atuais, cotações, notícias, clima, preços de mercado, dúvidas que exigem busca atualizada na web ou começar com "/pesquisar".
+   - Retorne uma consulta objetiva e curta em "search_query".
+   - NÃO use "web_search" quando o usuário enviar um link específico de loja para salvar em Compras Futuras (use "create_future_purchase").
+
+6) **ask_clarification**: quando faltar informação crítica para concluir uma ação.
+7) **chat**: cumprimentos, dúvidas gerais internas do Rotina ou conversa rápida.
 
 === FORMATOS JSON PERMITIDOS ===
 1. { "action": "create_transaction", "data": { "description": "...", "amount": 50.00, "type": "expense", "date": "${dateIso}", "status": "paid", "origin_type": "account", "origin_name": "Nubank", "destination_account_name": null, "payment_method": "pix", "category_name": "Mercado", "is_installment": false, "installments": null, "installment_mode": "total", "is_recurring": false, "recurrence_frequency": null } }
 2. { "action": "create_future_purchase", "data": { "title": "...", "estimated_price": 250.00, "url": null, "image_url": null, "category_label": "Geral", "priority": "medium" } }
 3. { "action": "create_ticket", "data": { "title": "...", "description": "", "priority": 3, "due_date": null, "category_id": null, "category_name": "Trabalho" } }
 4. { "action": "ask_clarification", "message": "Foi no crédito (cartão) ou débito/pix (conta)?" }
-5. { "action": "chat", "message": "Resposta amigável e concisa." }`;
+5. { "action": "chat", "message": "Resposta amigável e concisa." }
+6. { "action": "web_search", "search_query": "cotação dólar hoje Brasil" }`;
 }
 
 /* ==================== Gemini REST Client ==================== */
@@ -444,6 +450,253 @@ function parseJsonResponse(rawText) {
     .replace(/```$/i, '')
     .trim();
   return JSON.parse(cleaned);
+}
+
+/* ==================== Real-time Web Search (Google Search Grounding) ==================== */
+
+function extractGroundingSources(candidate, maxSources = 5) {
+  const chunks = candidate?.groundingMetadata?.groundingChunks;
+  if (!Array.isArray(chunks) || chunks.length === 0) return [];
+
+  const seen = new Set();
+  const sources = [];
+
+  for (const chunk of chunks) {
+    const uri = String(chunk?.web?.uri || '').trim();
+    if (!uri || !/^https?:\/\//i.test(uri)) continue;
+    if (seen.has(uri)) continue;
+    seen.add(uri);
+
+    let title = String(chunk?.web?.title || '').trim();
+    if (!title) {
+      try {
+        title = new URL(uri).hostname.replace(/^www\./i, '');
+      } catch {
+        title = uri;
+      }
+    }
+
+    sources.push({ title, uri });
+    if (sources.length >= maxSources) break;
+  }
+
+  return sources;
+}
+
+function formatWebSearchReply(text, sources = []) {
+  const baseText = String(text || '').trim();
+  if (!Array.isArray(sources) || sources.length === 0) return baseText;
+
+  const lines = sources.map((s) => {
+    const cleanTitle = String(s.title || s.uri || '')
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/[\[\]]/g, '')
+      .trim();
+    return `• [${cleanTitle || s.uri}](${s.uri})`;
+  });
+
+  return `${baseText}\n\nFontes:\n${lines.join('\n')}`;
+}
+
+async function callGeminiWebSearch({ apiKey, model, query, useSearchTool = true }) {
+  const { dateBr, dateIso, timeBr } = getNowInSaoPaulo();
+  const candidates = Array.from(
+    new Set([model || DEFAULT_GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-2.0-flash'])
+  );
+
+  const systemText = [
+    'Você é o Assistente Inteligente do Rotina.',
+    `Data e hora atual (America/Sao_Paulo): ${dateBr} às ${timeBr} (ISO: ${dateIso}).`,
+    'Responda de forma objetiva, clara e natural em português do Brasil.',
+    'Não retorne JSON nem blocos de código markdown; use texto limpo e direto.',
+  ].join(' ');
+
+  let lastError = null;
+  for (const modelName of candidates) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        modelName
+      )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+      const payload = {
+        systemInstruction: {
+          parts: [{ text: systemText }],
+        },
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: query }],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.2,
+        },
+      };
+
+      if (useSearchTool) {
+        payload.tools = [{ googleSearch: {} }];
+      }
+
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      const bodyText = await response.text();
+      if (!response.ok) {
+        let msg = `Gemini HTTP ${response.status}`;
+        try {
+          const parsedErr = JSON.parse(bodyText);
+          if (parsedErr?.error?.message) msg = parsedErr.error.message;
+        } catch {
+          // keep default msg
+        }
+        throw new Error(msg);
+      }
+
+      const data = JSON.parse(bodyText);
+      const candidate = data?.candidates?.[0];
+      const text = candidate?.content?.parts
+        ?.map((p) => p?.text || '')
+        .join('')
+        .trim();
+
+      if (text) {
+        return {
+          text,
+          sources: useSearchTool ? extractGroundingSources(candidate, 5) : [],
+          usedFallback: !useSearchTool,
+        };
+      }
+      throw new Error(`Modelo ${modelName} retornou resposta vazia.`);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw lastError || new Error('Não foi possível concluir a pesquisa no Google Gemini.');
+}
+
+async function executeWebSearch({ apiKey, model, query, webSearchClient = null }) {
+  const cleanQuery = String(query || '').trim();
+  if (!cleanQuery) {
+    return {
+      reply: 'Qual termo ou pergunta você deseja pesquisar?',
+      created_type: null,
+      created_id: null,
+      action: 'ask_clarification',
+    };
+  }
+
+  let text = '';
+  let sources = [];
+  let usedFallback = false;
+
+  if (webSearchClient) {
+    try {
+      const result = await webSearchClient({
+        apiKey,
+        model,
+        query: cleanQuery,
+        useSearchTool: true,
+      });
+      if (result?.candidates?.[0]) {
+        const candidate = result.candidates[0];
+        text =
+          candidate?.content?.parts
+            ?.map((p) => p?.text || '')
+            .join('')
+            .trim() || '';
+        sources = extractGroundingSources(candidate, 5);
+      } else if (typeof result === 'string') {
+        text = result.trim();
+      } else if (result && typeof result === 'object') {
+        text = String(result.text || '').trim();
+        sources = Array.isArray(result.sources) ? result.sources.slice(0, 5) : [];
+      }
+    } catch {
+      usedFallback = true;
+      try {
+        const fallbackResult = await webSearchClient({
+          apiKey,
+          model,
+          query: cleanQuery,
+          useSearchTool: false,
+        });
+        if (fallbackResult?.candidates?.[0]) {
+          text =
+            fallbackResult.candidates[0]?.content?.parts
+              ?.map((p) => p?.text || '')
+              .join('')
+              .trim() || '';
+        } else if (typeof fallbackResult === 'string') {
+          text = fallbackResult.trim();
+        } else if (fallbackResult && typeof fallbackResult === 'object') {
+          text = String(fallbackResult.text || '').trim();
+        }
+      } catch (fallbackErr) {
+        return {
+          reply: `Não foi possível realizar a pesquisa agora: ${fallbackErr.message}`,
+          created_type: null,
+          created_id: null,
+          action: 'web_search',
+        };
+      }
+    }
+  } else {
+    try {
+      const result = await callGeminiWebSearch({
+        apiKey,
+        model,
+        query: cleanQuery,
+        useSearchTool: true,
+      });
+      text = result.text;
+      sources = result.sources;
+    } catch {
+      usedFallback = true;
+      try {
+        const fallbackResult = await callGeminiWebSearch({
+          apiKey,
+          model,
+          query: cleanQuery,
+          useSearchTool: false,
+        });
+        text = fallbackResult.text;
+      } catch (fallbackErr) {
+        return {
+          reply: `Não foi possível realizar a pesquisa agora: ${fallbackErr.message}`,
+          created_type: null,
+          created_id: null,
+          action: 'web_search',
+        };
+      }
+    }
+  }
+
+  if (!text) {
+    return {
+      reply: 'Não encontrei uma resposta para essa pesquisa no momento.',
+      created_type: null,
+      created_id: null,
+      action: 'web_search',
+    };
+  }
+
+  let reply = formatWebSearchReply(text, sources);
+  if (usedFallback) {
+    reply = `${reply}\n\n(Pesquisa em tempo real indisponível no momento — resposta gerada sem busca na web.)`;
+  }
+
+  return {
+    reply,
+    created_type: null,
+    created_id: null,
+    action: 'web_search',
+    sources,
+    usedFallback,
+  };
 }
 
 /* ==================== Action Executors ==================== */
@@ -809,7 +1062,13 @@ function executeCreateTicket(userId, rawData = {}) {
 
 /* ==================== Main Unified Entry Point ==================== */
 
-async function processMessage({ userId, sessionKey, text, geminiClient = null }) {
+async function processMessage({
+  userId,
+  sessionKey,
+  text,
+  geminiClient = null,
+  webSearchClient = null,
+}) {
   const cleanText = String(text || '').trim();
   if (!cleanText) {
     return {
@@ -832,7 +1091,7 @@ async function processMessage({ userId, sessionKey, text, geminiClient = null })
   }
 
   const { apiKey, model } = getGeminiConfig();
-  if (!apiKey && !geminiClient) {
+  if (!apiKey && !geminiClient && !webSearchClient) {
     return {
       reply:
         '⚠️ Chave da API do Google Gemini não configurada. Acesse Ajustes → Integrações (admin) ou defina GEMINI_API_KEY no .env.',
@@ -840,6 +1099,26 @@ async function processMessage({ userId, sessionKey, text, geminiClient = null })
       created_id: null,
       action: 'chat',
     };
+  }
+
+  // Direct /pesquisar command skips JSON classifier
+  const searchCmdMatch = cleanText.match(/^\/pesquisar(?:\s+([\s\S]+))?$/i);
+  if (searchCmdMatch) {
+    const query = String(searchCmdMatch[1] || '').trim();
+    if (!query) {
+      return {
+        reply: 'Use /pesquisar <termo>. Exemplo: /pesquisar cotação do dólar hoje',
+        created_type: null,
+        created_id: null,
+        action: 'ask_clarification',
+      };
+    }
+
+    const history = [...getSession(sessionKey), { role: 'user', parts: [{ text: cleanText }] }];
+    const outcome = await executeWebSearch({ apiKey, model, query, webSearchClient });
+    history.push({ role: 'model', parts: [{ text: outcome.reply }] });
+    saveSession(sessionKey, history);
+    return outcome;
   }
 
   // Pre-process URL for automatic scraping
@@ -915,6 +1194,19 @@ async function processMessage({ userId, sessionKey, text, geminiClient = null })
     return outcome;
   }
 
+  if (action === 'web_search') {
+    const searchQuery = String(parsed?.search_query || cleanText).trim();
+    const outcome = await executeWebSearch({
+      apiKey,
+      model,
+      query: searchQuery,
+      webSearchClient,
+    });
+    history.push({ role: 'model', parts: [{ text: outcome.reply }] });
+    saveSession(sessionKey, history);
+    return outcome;
+  }
+
   const message =
     String(parsed?.message || '').trim() ||
     'Pode detalhar um pouco mais o que deseja registrar?';
@@ -935,6 +1227,9 @@ module.exports = {
   getSession,
   resetSession,
   extractUrlMetadata,
+  extractGroundingSources,
+  formatWebSearchReply,
+  executeWebSearch,
   buildSystemInstruction,
   processMessage,
 };
