@@ -1,0 +1,15 @@
+use_default_settings: true
+
+server:
+  # Troque por uma chave aleatória própria em produção (ex.: openssl rand -hex 32)
+  secret_key: "3a05af65c20584ecc21c8aeed1f72a4a7cdd8fca6138476057783fe28e61f5a2"
+  limiter: false
+  image_proxy: false
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  default_lang: "pt-BR"
+  formats:
+    - html
+    - json

@@ -5,3 +5,6 @@ frontend/dist/
 *.log
 _referencia_financeiro/
 docs/
+searxng/config/*
+!searxng/config/settings.yml
+searxng/cache/

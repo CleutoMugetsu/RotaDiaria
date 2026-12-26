@@ -9,3 +9,4 @@ docs/*
 *.log
 .env
 _referencia_financeiro
+searxng

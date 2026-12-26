@@ -15,3 +15,17 @@ services:
       PORT: "3000"
       DB_PATH: /app/data/database.sqlite
       TZ: America/Sao_Paulo
+      SEARXNG_URL: http://searxng:8080
+    depends_on:
+      - searxng
+
+  searxng:
+    image: searxng/searxng:latest
+    container_name: searxng
+    restart: unless-stopped
+    ports:
+      - "8888:8080"
+    volumes:
+      - ./searxng/config:/etc/searxng:rw
+    environment:
+      SEARXNG_BASE_URL: http://localhost:8888/
