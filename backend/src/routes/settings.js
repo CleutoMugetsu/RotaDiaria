@@ -1,7 +1,13 @@
 const crypto = require('crypto');
 const express = require('express');
 const { db } = require('../db');
-const { DEFAULT_GEMINI_MODEL, readAppConfig, writeAppConfig } = require('../lib/appConfig');
+const {
+  DEFAULT_GEMINI_MODEL,
+  readAppConfig,
+  writeAppConfig,
+  normalizePriceSearchDomains,
+  getPriceSearchDomains,
+} = require('../lib/appConfig');
 const { reloadTelegramBot, getTelegramBotStatus } = require('../lib/telegramBot');
 const { hashApiToken, requireAdmin } = require('../middleware/auth');
 
@@ -112,6 +118,7 @@ router.get('/integrations', requireAdmin, (_req, res) => {
       : DEFAULT_GEMINI_MODEL;
   const searxngUrl =
     typeof cfg.searxngUrl === 'string' ? cfg.searxngUrl.trim().replace(/\/+$/, '') : '';
+  const priceSearchDomains = getPriceSearchDomains();
 
   const users = db
     .prepare('SELECT id, name, email FROM users ORDER BY name ASC, id ASC')
@@ -125,6 +132,7 @@ router.get('/integrations', requireAdmin, (_req, res) => {
     geminiApiKey: maskSecret(geminiApiKey),
     geminiModel,
     searxngUrl,
+    priceSearchDomains,
     hasTelegramToken: Boolean(telegramBotToken.trim()),
     hasGeminiKey: Boolean(geminiApiKey.trim()),
     hasSearxngUrl: Boolean(searxngUrl),
@@ -192,6 +200,10 @@ router.put('/integrations', requireAdmin, async (req, res) => {
     next.searxngUrl = rawUrl;
   }
 
+  if (req.body?.priceSearchDomains !== undefined) {
+    next.priceSearchDomains = normalizePriceSearchDomains(req.body.priceSearchDomains);
+  }
+
   try {
     writeAppConfig(next);
   } catch (err) {
@@ -222,6 +234,10 @@ router.put('/integrations', requireAdmin, async (req, res) => {
     geminiApiKey: maskSecret(next.geminiApiKey || ''),
     geminiModel: next.geminiModel || DEFAULT_GEMINI_MODEL,
     searxngUrl: next.searxngUrl || '',
+    priceSearchDomains:
+      next.priceSearchDomains !== undefined
+        ? normalizePriceSearchDomains(next.priceSearchDomains)
+        : getPriceSearchDomains(),
     hasTelegramToken: Boolean((next.telegramBotToken || '').trim()),
     hasGeminiKey: Boolean((next.geminiApiKey || '').trim()),
     hasSearxngUrl: Boolean((next.searxngUrl || '').trim()),

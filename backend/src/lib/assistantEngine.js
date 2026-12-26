@@ -3,6 +3,8 @@ const { db } = require('../db');
 const {
   getGeminiConfig,
   getSearxngConfig,
+  getPriceSearchDomains,
+  normalizePriceSearchDomains,
   readAppConfig,
   DEFAULT_GEMINI_MODEL,
 } = require('./appConfig');
@@ -959,6 +961,17 @@ const PRODUCT_PATH_SEGMENTS = new Set([
 
 const NON_PRODUCT_QUERY_PARAMS = ['q', 'k', 'search', 's'];
 
+function countBrlPriceResults(results = []) {
+  if (!Array.isArray(results)) return 0;
+  return results.filter((r) => BRL_PRICE_REGEX.test(`${r?.title || ''} ${r?.snippet || ''}`)).length;
+}
+
+function buildPreferredDomainsQuery(query, domains = []) {
+  const term = extractProductTermForPriceSearch(query);
+  const siteFilter = domains.map((d) => `site:${d}`).join(' OR ');
+  return `${term} preço R$ (${siteFilter})`;
+}
+
 function isLikelyProductUrl(rawUrl) {
   const input = String(rawUrl || '').trim();
   if (!input) return false;
@@ -972,9 +985,39 @@ function isLikelyProductUrl(rawUrl) {
 
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
 
+  const hostname = (parsed.hostname || '').toLowerCase();
   const pathname = (parsed.pathname || '/').toLowerCase();
   const pathAndSearch = `${pathname}${parsed.search || ''}`.toLowerCase();
   const segments = pathname.split('/').filter(Boolean);
+
+  // Marketplace-specific rules (before generic heuristics)
+  if (hostname.includes('mercadolivre.com.br') || hostname.includes('mercadolibre.com')) {
+    if (hostname.startsWith('lista.')) return false;
+    if (NON_PRODUCT_QUERY_PARAMS.some((p) => parsed.searchParams.has(p))) return false;
+    if (hostname.startsWith('produto.')) return true;
+    if (/\/mlb-\d+/i.test(pathname) || /\/p\/mlb\d+/i.test(pathname)) return true;
+    return false;
+  }
+
+  if (hostname.includes('amazon.')) {
+    if (/\/dp\/[a-z0-9]+/i.test(pathname) || /\/gp\/product\/[a-z0-9]+/i.test(pathname)) {
+      return true;
+    }
+    return false;
+  }
+
+  if (hostname.includes('olx.com.br')) {
+    if (NON_PRODUCT_QUERY_PARAMS.some((p) => parsed.searchParams.has(p))) return false;
+    if (
+      pathname.includes('/anuncios') ||
+      pathname.includes('/estado-') ||
+      pathname.includes('/regiao-') ||
+      segments.some((seg) => NON_PRODUCT_PATH_SEGMENTS.has(seg))
+    ) {
+      return false;
+    }
+    return /(?:-|\/)\d{6,}\/?$/.test(pathname);
+  }
 
   // Penalize search/listing/category query parameters
   for (const param of NON_PRODUCT_QUERY_PARAMS) {
@@ -1094,6 +1137,12 @@ async function searchSearxng(query, maxResults = 6, options = {}) {
   const effectiveQuery = priceIntent
     ? buildPriceSearchQuery(cleanProductTerm)
     : String(query || '').trim();
+  const preferredDomains = priceIntent
+    ? (options?.priceDomains !== undefined
+        ? normalizePriceSearchDomains(options.priceDomains)
+        : getPriceSearchDomains()
+      ).slice(0, 5)
+    : [];
 
   const isNews = !priceIntent && isNewsSearchQuery(query);
   const isIt = !priceIntent && !isNews && isItSearchQuery(query);
@@ -1110,29 +1159,94 @@ async function searchSearxng(query, maxResults = 6, options = {}) {
   const fetchImpl = options?.fetchImpl || fetchWithTimeout;
 
   for (const plan of attemptPlans) {
-    const first = await fetchSearxngOnce(baseUrl, effectiveQuery, plan, fetchImpl);
-    if (!first.ok) {
-      return { results: [], infobox: null };
-    }
+    let merged = [];
+    let infobox = null;
 
-    let merged = [...first.results];
-    let infobox = first.infobox;
+    if (priceIntent && preferredDomains.length > 0) {
+      // Query each preferred domain in parallel for balanced store coverage
+      const settled = await Promise.allSettled(
+        preferredDomains.map((domain) =>
+          fetchSearxngOnce(
+            baseUrl,
+            `${cleanProductTerm} preço R$ site:${domain}`,
+            plan,
+            fetchImpl
+          )
+        )
+      );
 
-    if (priceIntent) {
-      const productCount = merged.filter((r) => isLikelyProductUrl(r.url)).length;
-      if (productCount < 2) {
+      const okResponses = settled
+        .filter((entry) => entry.status === 'fulfilled' && entry.value?.ok)
+        .map((entry) => entry.value);
+
+      if (okResponses.length === 0) {
+        return { results: [], infobox: null };
+      }
+
+      const seen = new Set();
+      for (const resp of okResponses) {
+        if (!infobox && resp.infobox) infobox = resp.infobox;
+        for (const item of resp.results) {
+          if (!seen.has(item.url)) {
+            seen.add(item.url);
+            merged.push(item);
+          }
+        }
+      }
+
+      // If preferred domains yielded fewer than 2 results with R$, complement with open search
+      if (countBrlPriceResults(merged) < 2) {
+        const openRes = await fetchSearxngOnce(baseUrl, effectiveQuery, plan, fetchImpl);
+        if (openRes.ok) {
+          if (!infobox && openRes.infobox) infobox = openRes.infobox;
+          for (const item of openRes.results) {
+            if (!seen.has(item.url)) {
+              seen.add(item.url);
+              merged.push(item);
+            }
+          }
+        }
+      }
+
+      // Still fewer than 2 direct product URLs -> try targeted inurl query
+      if (merged.filter((r) => isLikelyProductUrl(r.url)).length < 2) {
         const productQuery = `${cleanProductTerm} inurl:produto OR inurl:oferta OR inurl:dp`;
         const second = await fetchSearxngOnce(baseUrl, productQuery, plan, fetchImpl);
         if (second.ok) {
-          const seen = new Set(merged.map((r) => r.url));
+          if (!infobox && second.infobox) infobox = second.infobox;
           for (const item of second.results) {
             if (!seen.has(item.url)) {
               seen.add(item.url);
               merged.push(item);
             }
           }
-          if (!infobox && second.infobox) {
-            infobox = second.infobox;
+        }
+      }
+    } else {
+      const first = await fetchSearxngOnce(baseUrl, effectiveQuery, plan, fetchImpl);
+      if (!first.ok) {
+        return { results: [], infobox: null };
+      }
+
+      merged = [...first.results];
+      infobox = first.infobox;
+
+      if (priceIntent) {
+        const productCount = merged.filter((r) => isLikelyProductUrl(r.url)).length;
+        if (productCount < 2) {
+          const productQuery = `${cleanProductTerm} inurl:produto OR inurl:oferta OR inurl:dp`;
+          const second = await fetchSearxngOnce(baseUrl, productQuery, plan, fetchImpl);
+          if (second.ok) {
+            const seen = new Set(merged.map((r) => r.url));
+            for (const item of second.results) {
+              if (!seen.has(item.url)) {
+                seen.add(item.url);
+                merged.push(item);
+              }
+            }
+            if (!infobox && second.infobox) {
+              infobox = second.infobox;
+            }
           }
         }
       }
@@ -1330,11 +1444,20 @@ async function fetchWebSearchBundle(query, maxResults = 6, options = {}) {
   // 2. Automatic fallback: DuckDuckGo (deal sites first on product prices) + Wikipedia PT-BR
   if (priceIntent) {
     if (!financialQuote) {
-      const dealsQuery = buildPriceDealsQuery(query);
-      const dealsResults = await ddgSearcher(dealsQuery, maxResults);
+      const preferredDomains = (
+        options?.priceDomains !== undefined
+          ? normalizePriceSearchDomains(options.priceDomains)
+          : getPriceSearchDomains()
+      ).slice(0, 5);
+
+      const primaryDdgQuery =
+        preferredDomains.length > 0
+          ? buildPreferredDomainsQuery(query, preferredDomains)
+          : buildPriceDealsQuery(query);
+      const dealsResults = await ddgSearcher(primaryDdgQuery, maxResults);
       let combinedDeals = Array.isArray(dealsResults) ? [...dealsResults] : [];
 
-      if (!hasBrlPriceInResults(combinedDeals)) {
+      if (countBrlPriceResults(combinedDeals) < 2) {
         const genericPrice = await ddgSearcher(buildPriceSearchQuery(query), maxResults);
         if (Array.isArray(genericPrice) && genericPrice.length > 0) {
           const seen = new Set(combinedDeals.map((r) => r.url));
@@ -2368,6 +2491,7 @@ module.exports = {
   buildPriceSearchQuery,
   buildPriceDealsQuery,
   buildPriceComparatorQuery,
+  buildPreferredDomainsQuery,
   isLikelyProductUrl,
   rankPriceSearchResults,
   searchSearxng,

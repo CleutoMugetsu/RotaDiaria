@@ -902,6 +902,9 @@ export function IntegrationsConfigForms() {
   const [geminiKey, setGeminiKey] = useState('');
   const [geminiModel, setGeminiModel] = useState('gemini-2.5-flash');
   const [searxngUrl, setSearxngUrl] = useState('');
+  const [priceSearchDomains, setPriceSearchDomains] = useState(
+    'mercadolivre.com.br, amazon.com.br, olx.com.br'
+  );
   const [showToken, setShowToken] = useState(false);
   const [showChatId, setShowChatId] = useState(false);
   const [showGemini, setShowGemini] = useState(false);
@@ -927,6 +930,9 @@ export function IntegrationsConfigForms() {
         setGeminiKey(res.geminiApiKey || '');
         setGeminiModel(res.geminiModel || 'gemini-2.5-flash');
         setSearxngUrl(res.searxngUrl || '');
+        if (Array.isArray(res.priceSearchDomains)) {
+          setPriceSearchDomains(res.priceSearchDomains.join(', '));
+        }
       })
       .catch((err) => setError(err.message || 'Erro ao carregar integrações.'))
       .finally(() => setLoading(false));
@@ -984,12 +990,16 @@ export function IntegrationsConfigForms() {
       setError('');
       const res = await api.updateIntegrationsConfig({
         searxngUrl: searxngUrl.trim(),
+        priceSearchDomains,
       });
       setSearxngUrl(res.searxngUrl || '');
+      if (Array.isArray(res.priceSearchDomains)) {
+        setPriceSearchDomains(res.priceSearchDomains.join(', '));
+      }
       setSxMsg(
         res.hasSearxngUrl
-          ? 'URL do SearXNG salva em ./data/config.json.'
-          : 'URL removida — o assistente usará DuckDuckGo + Wikipedia automaticamente.'
+          ? 'Configurações de busca salvas em ./data/config.json.'
+          : 'Configurações salvas — sem URL do SearXNG, o assistente usará DuckDuckGo + Wikipedia automaticamente.'
       );
     } catch (err) {
       setError(err.message || 'Erro ao salvar URL do SearXNG.');
@@ -1261,11 +1271,30 @@ export function IntegrationsConfigForms() {
             </p>
           </div>
 
+          <div className="space-y-1.5">
+            <Label htmlFor="price_search_domains" className="text-xs">
+              Sites preferidos para pesquisa de preços
+            </Label>
+            <Input
+              id="price_search_domains"
+              value={priceSearchDomains}
+              onChange={(e) => setPriceSearchDomains(e.target.value)}
+              placeholder="mercadolivre.com.br, amazon.com.br, olx.com.br"
+              autoComplete="off"
+              className="max-w-lg"
+            />
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Separe os domínios por vírgula. Deixe vazio para pesquisar livremente em toda a web.
+              Quando houver menos de 2 resultados com preço nesses sites, o assistente complementa
+              automaticamente com a busca aberta.
+            </p>
+          </div>
+
           {sxMsg && <p className="text-xs text-emerald-600 dark:text-emerald-400">{sxMsg}</p>}
 
           <div className="flex justify-end pt-1">
             <Button onClick={saveSearxng} disabled={savingSearxng}>
-              {savingSearxng ? 'Salvando URL...' : 'Salvar URL do SearXNG'}
+              {savingSearxng ? 'Salvando...' : 'Salvar configurações de busca'}
             </Button>
           </div>
         </div>

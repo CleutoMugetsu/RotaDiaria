@@ -4,6 +4,11 @@ const { dbPath } = require('../db');
 
 const CONFIG_PATH = path.join(path.dirname(dbPath), 'config.json');
 const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const DEFAULT_PRICE_SEARCH_DOMAINS = [
+  'mercadolivre.com.br',
+  'amazon.com.br',
+  'olx.com.br',
+];
 
 function readAppConfig() {
   try {
@@ -69,12 +74,52 @@ function getSearxngConfig() {
   return { url };
 }
 
+const DOMAIN_FORMAT_REGEX = /^[a-z0-9.-]+\.[a-z]{2,}$/;
+
+function normalizePriceSearchDomains(input) {
+  const rawList = Array.isArray(input)
+    ? input
+    : typeof input === 'string'
+      ? input.split(/[,;\r\n]+/)
+      : [];
+
+  const seen = new Set();
+  const result = [];
+
+  for (const rawItem of rawList) {
+    let cleaned = String(rawItem || '').trim().toLowerCase();
+    if (!cleaned) continue;
+    cleaned = cleaned.replace(/^https?:\/\//i, '');
+    cleaned = cleaned.split(/[/?#]/)[0].trim();
+    cleaned = cleaned.replace(/^www\./i, '');
+    cleaned = cleaned.replace(/\.+$/, '');
+    if (!cleaned || !DOMAIN_FORMAT_REGEX.test(cleaned)) continue;
+    if (cleaned.includes('..') || cleaned.startsWith('.') || cleaned.startsWith('-')) continue;
+    if (seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    result.push(cleaned);
+  }
+
+  return result;
+}
+
+function getPriceSearchDomains() {
+  const cfg = readAppConfig();
+  if (cfg.priceSearchDomains !== undefined) {
+    return normalizePriceSearchDomains(cfg.priceSearchDomains);
+  }
+  return [...DEFAULT_PRICE_SEARCH_DOMAINS];
+}
+
 module.exports = {
   CONFIG_PATH,
   DEFAULT_GEMINI_MODEL,
+  DEFAULT_PRICE_SEARCH_DOMAINS,
   readAppConfig,
   writeAppConfig,
   getGeminiConfig,
   getTelegramConfig,
   getSearxngConfig,
+  normalizePriceSearchDomains,
+  getPriceSearchDomains,
 };
