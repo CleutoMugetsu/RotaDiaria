@@ -878,12 +878,94 @@ function buildPriceSearchQuery(query) {
   return `${base} preço R$`;
 }
 
+const FINANCIAL_QUOTE_REGEX =
+  /\b(d[oó]lar|euro|libra|bitcoin|btc|ethereum|eth|selic|ipca|igpm|ibovespa|cdi|cota[cç][aã]o|c[aâ]mbio|moeda)\b/i;
+
+function isFinancialQuoteQuery(text) {
+  return FINANCIAL_QUOTE_REGEX.test(String(text || ''));
+}
+
+function extractProductTermForPriceSearch(query) {
+  let term = String(query || '')
+    .replace(/[?!.,;:]+$/g, '')
+    .replace(
+      /\b(qual\s+(?:[eé]\s+)?(?:a\s+|o\s+)?(?:faixa\s+de\s+)?(?:pre[cç]o|valor)(?:\s+m[eé]dio)?|quanto\s+(?:custa|custam|t[aá]|est[aá]|sai|sairia)|me\s+diz\s+(?:o\s+)?(?:pre[cç]o|valor)|pesquis\w*|faixa\s+de\s+pre[cç]o|pre[cç]os?|valores?|valor|mais\s+barat[oa]s?|barat[oa]s?|em\s+conta|custos?|hoje|atualmente|agora|no\s+brasil|em\s+reais|por\s+favor|pfv|pra\s+mim|para\s+mim|a[ií]|ai|r\$)\b/gi,
+      ' '
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Remove leading prepositions/articles left over after stripping filler words
+  term = term.replace(/^(?:(?:de|do|da|dos|das|um|uma|uns|umas|o|a|os|as|em|no|na)\s+)+/i, '').trim();
+  return term || String(query || '').trim();
+}
+
+function buildPriceDealsQuery(query) {
+  const term = extractProductTermForPriceSearch(query);
+  return `${term} preço R$ (site:promobit.com.br OR site:pelando.com.br OR site:zoom.com.br)`;
+}
+
 function buildPriceComparatorQuery(query) {
   const core = String(query || '')
     .replace(/\b(quanto\s+(?:custa|t[aá]|est[aá])|qual\s+(?:[eé]\s+)?(?:o\s+)?(?:pre[cç]o|valor)\s*(?:d[eoa]|do|da)?)\b/gi, '')
     .replace(/\s+/g, ' ')
     .trim();
   return `${core || query} preço R$ (Zoom OR Buscapé OR Promobit OR Mercado Livre)`;
+}
+
+async function searchMercadoLivre(query, limit = 5) {
+  const term = extractProductTermForPriceSearch(query);
+  if (!term) return [];
+
+  const safeLimit = Math.min(10, Math.max(1, Math.floor(Number(limit) || 5)));
+  const url = `https://api.mercadolibre.com/sites/MLB/search?q=${encodeURIComponent(
+    term
+  )}&limit=${safeLimit}`;
+
+  try {
+    const res = await fetchWithTimeout(
+      url,
+      {
+        headers: {
+          'User-Agent': WEB_SEARCH_USER_AGENT,
+          Accept: 'application/json',
+          'Accept-Language': 'pt-BR,pt;q=0.9',
+        },
+      },
+      5000
+    );
+
+    if (!res.ok) {
+      console.warn(`[WebSearch][MercadoLivre] HTTP ${res.status} para "${term}"`);
+      return [];
+    }
+
+    const data = await res.json();
+    const items = Array.isArray(data?.results) ? data.results : [];
+    const results = [];
+
+    for (const item of items) {
+      const title = String(item?.title || '').trim();
+      const price = Number(item?.price);
+      const permalink = String(item?.permalink || '').trim();
+      if (!title || !Number.isFinite(price) || price <= 0 || !/^https?:\/\//i.test(permalink)) {
+        continue;
+      }
+      results.push({
+        title,
+        price,
+        store: 'Mercado Livre',
+        snippet: `Preço: ${formatBRL(price)} — Mercado Livre`,
+        url: permalink,
+      });
+      if (results.length >= safeLimit) break;
+    }
+
+    return results;
+  } catch (err) {
+    console.warn(`[WebSearch][MercadoLivre] Falha para "${term}": ${err.message}`);
+    return [];
+  }
 }
 
 function decodeHtmlEntities(input) {
@@ -1040,16 +1122,59 @@ async function searchWikipediaPt(query, maxResults = 3) {
 }
 
 async function fetchWebSearchResults(query, maxResults = 5, options = {}) {
+  const mlSearcher = options?.mlSearcher || searchMercadoLivre;
   const ddgSearcher = options?.ddgSearcher || searchDuckDuckGo;
   const wikiSearcher = options?.wikiSearcher || searchWikipediaPt;
   const priceIntent = isPriceSearchQuery(query);
+  const financialQuote = isFinancialQuoteQuery(query);
 
   if (priceIntent) {
+    // 1. Product price lookup via Mercado Livre public API (skip macro/currency quotes)
+    if (!financialQuote) {
+      const mlResults = await mlSearcher(query, maxResults);
+      if (Array.isArray(mlResults) && mlResults.length > 0) {
+        return mlResults.slice(0, maxResults);
+      }
+
+      // 2. Fallback to deal/comparator sites via DuckDuckGo (Promobit / Pelando / Zoom)
+      const dealsQuery = buildPriceDealsQuery(query);
+      const dealsResults = await ddgSearcher(dealsQuery, maxResults);
+      let combinedDeals = Array.isArray(dealsResults) ? [...dealsResults] : [];
+
+      if (!hasBrlPriceInResults(combinedDeals)) {
+        const genericPrice = await ddgSearcher(buildPriceSearchQuery(query), maxResults);
+        if (Array.isArray(genericPrice) && genericPrice.length > 0) {
+          const seen = new Set(combinedDeals.map((r) => r.url));
+          for (const item of genericPrice) {
+            if (item?.url && !seen.has(item.url)) {
+              seen.add(item.url);
+              combinedDeals.push(item);
+            }
+          }
+        }
+      }
+
+      if (combinedDeals.length > 0) {
+        const withPrice = [];
+        const withoutPrice = [];
+        for (const r of combinedDeals) {
+          if (BRL_PRICE_REGEX.test(`${r?.title || ''} ${r?.snippet || ''}`)) {
+            withPrice.push(r);
+          } else {
+            withoutPrice.push(r);
+          }
+        }
+        return [...withPrice, ...withoutPrice].slice(0, maxResults);
+      }
+
+      return wikiSearcher(query, Math.min(3, maxResults));
+    }
+
+    // Macro / currency quotes stay on DuckDuckGo
     const primaryQuery = buildPriceSearchQuery(query);
     const first = await ddgSearcher(primaryQuery, maxResults);
     let combined = Array.isArray(first) ? [...first] : [];
 
-    // Secondary comparator pass if initial snippets lack explicit BRL values
     if (!hasBrlPriceInResults(combined)) {
       const comparatorQuery = buildPriceComparatorQuery(query);
       const second = await ddgSearcher(comparatorQuery, maxResults);
@@ -1065,7 +1190,6 @@ async function fetchWebSearchResults(query, maxResults = 5, options = {}) {
     }
 
     if (combined.length > 0) {
-      // Prioritize results containing R$ values in title/snippet while preserving original order
       const withPrice = [];
       const withoutPrice = [];
       for (const r of combined) {
@@ -1165,15 +1289,33 @@ async function callGeminiWebSearch({
     'Não retorne JSON.',
   ].join(' ');
 
+  const numericPrices = searchResults
+    .map((r) => Number(r?.price))
+    .filter((p) => Number.isFinite(p) && p > 0);
+  const rangeHint =
+    numericPrices.length > 0
+      ? `Faixa real nos anúncios: ${formatBRL(Math.min(...numericPrices))} a ${formatBRL(
+          Math.max(...numericPrices)
+        )}`
+      : null;
+
   const userText =
     searchResults.length > 0
       ? [
           `Pergunta: ${query}`,
+          ...(rangeHint ? [rangeHint] : []),
           '',
           'Resultados da web:',
-          ...searchResults.map(
-            (r, i) => `[${i + 1}] ${r.title} | ${r.url}\n${r.snippet || ''}`.trim()
-          ),
+          ...searchResults.map((r, i) => {
+            const priceLabel =
+              Number.isFinite(Number(r?.price)) && Number(r.price) > 0
+                ? ` | Preço: ${formatBRL(r.price)}`
+                : '';
+            const storeLabel = r?.store ? ` | Loja: ${r.store}` : '';
+            return `[${i + 1}] ${r.title}${storeLabel}${priceLabel} | ${r.url}\n${
+              r.snippet || ''
+            }`.trim();
+          }),
         ].join('\n')
       : query;
 
@@ -1954,9 +2096,13 @@ module.exports = {
   extractGroundingSources,
   detectDirectWebSearchQuery,
   isPriceSearchQuery,
+  isFinancialQuoteQuery,
+  extractProductTermForPriceSearch,
   hasBrlPriceInResults,
   buildPriceSearchQuery,
+  buildPriceDealsQuery,
   buildPriceComparatorQuery,
+  searchMercadoLivre,
   parseDuckDuckGoHtml,
   searchDuckDuckGo,
   searchWikipediaPt,
