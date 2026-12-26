@@ -13,6 +13,11 @@ const {
   generateInstallmentOccurrences,
   generateRecurrenceOccurrences,
 } = require('./recurrence');
+const {
+  scrapePricesWithPlaywright,
+  PLAYWRIGHT_MAX_URLS,
+  PLAYWRIGHT_TIMEOUT_MS,
+} = require('./priceScraper');
 
 const SESSION_TTL_MS = 15 * 60 * 1000;
 const MAX_SESSION_TURNS = 12;
@@ -1811,6 +1816,40 @@ async function enrichWithLivePrices(results = [], options = {}) {
     });
   }
 
+  // Fallback: Playwright headless Chromium for blocked/JS-rendered product pages (up to 3 URLs)
+  const shouldUsePlaywright = options?.enablePlaywright !== false;
+  if (shouldUsePlaywright && targetIndices.length > 0) {
+    const maxPlaywrightUrls =
+      Number.isFinite(Number(options?.maxPlaywrightUrls)) && Number(options.maxPlaywrightUrls) >= 0
+        ? Number(options.maxPlaywrightUrls)
+        : PLAYWRIGHT_MAX_URLS;
+    const failedIndices = targetIndices
+      .filter((idx) => !liveMap.has(idx))
+      .slice(0, maxPlaywrightUrls);
+
+    if (failedIndices.length > 0) {
+      const scraper = options?.playwrightScraper || scrapePricesWithPlaywright;
+      const failedUrls = failedIndices.map((idx) => results[idx].url);
+      try {
+        const scrapedMap = await scraper(failedUrls, {
+          maxUrls: maxPlaywrightUrls,
+          timeoutMs: options?.playwrightTimeoutMs || PLAYWRIGHT_TIMEOUT_MS,
+        });
+        if (scrapedMap && typeof scrapedMap.get === 'function') {
+          for (const idx of failedIndices) {
+            const url = results[idx].url;
+            const livePrice = scrapedMap.get(url);
+            if (Number.isFinite(Number(livePrice)) && Number(livePrice) > 0) {
+              liveMap.set(idx, round2(Number(livePrice)));
+            }
+          }
+        }
+      } catch (err) {
+        console.warn(`[PriceScraper] Fallback Playwright falhou: ${err.message}`);
+      }
+    }
+  }
+
   const enriched = results.map((item, idx) => {
     if (liveMap.has(idx)) {
       const livePrice = liveMap.get(idx);
@@ -2092,6 +2131,7 @@ async function executeWebSearch({
   webSearchClient = null,
   searchFetcher = null,
   livePriceFetchImpl = null,
+  playwrightScraper = null,
   skipLivePriceCheck = false,
   userId = null,
   channel = 'web',
@@ -2133,16 +2173,20 @@ async function executeWebSearch({
     infobox = bundle.infobox;
   }
 
-  // Step 1.5: Validate real-time product prices directly on store pages (up to 4 product links)
+  // Step 1.5: Validate real-time product prices directly on store pages (fetch + Playwright fallback)
   if (
     priceIntent &&
     !isFinancialQuoteQuery(cleanQuery) &&
     searchResults.length > 0 &&
     !skipLivePriceCheck
   ) {
+    const enablePlaywright = playwrightScraper ? true : !livePriceFetchImpl;
     searchResults = await enrichWithLivePrices(searchResults, {
       fetchImpl: livePriceFetchImpl || undefined,
+      playwrightScraper: playwrightScraper || undefined,
+      enablePlaywright,
       maxLiveChecks: 4,
+      maxPlaywrightUrls: PLAYWRIGHT_MAX_URLS,
       timeoutMs: 2500,
     });
   }
