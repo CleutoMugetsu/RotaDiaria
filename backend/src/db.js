@@ -235,9 +235,22 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
+  CREATE TABLE IF NOT EXISTS ai_usage_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    channel TEXT NOT NULL DEFAULT 'web' CHECK(channel IN ('web', 'telegram')),
+    model TEXT NOT NULL,
+    prompt_tokens INTEGER NOT NULL DEFAULT 0,
+    candidates_tokens INTEGER NOT NULL DEFAULT 0,
+    total_tokens INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'ok' CHECK(status IN ('ok', 'rate_limited', 'error')),
+    created_at TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_passkeys_user_id ON passkeys(user_id);
   CREATE INDEX IF NOT EXISTS idx_api_tokens_user_id ON api_tokens(user_id);
   CREATE INDEX IF NOT EXISTS idx_assistant_messages_user_id ON assistant_messages(user_id, id);
+  CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_model_created ON ai_usage_logs(model, created_at);
 
   CREATE TABLE IF NOT EXISTS transactions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

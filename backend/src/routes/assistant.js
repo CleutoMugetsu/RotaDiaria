@@ -1,7 +1,7 @@
 const express = require('express');
 const { db } = require('../db');
 const { getGeminiConfig, getTelegramConfig } = require('../lib/appConfig');
-const { processMessage, resetSession } = require('../lib/assistantEngine');
+const { getUsageSummary, processMessage, resetSession } = require('../lib/assistantEngine');
 
 const router = express.Router();
 
@@ -50,6 +50,11 @@ router.get('/messages', (req, res) => {
       telegramConfigured: Boolean(telegram.botToken),
     },
   });
+});
+
+// GET /api/assistant/usage
+router.get('/usage', (_req, res) => {
+  return res.json(getUsageSummary());
 });
 
 // POST /api/assistant/message
@@ -108,6 +113,7 @@ router.post('/message', async (req, res) => {
     created_type: metaObj.created_type,
     created_id: metaObj.created_id,
     action: metaObj.action,
+    usage: getUsageSummary(),
   });
 });
 

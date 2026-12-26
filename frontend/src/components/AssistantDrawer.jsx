@@ -97,6 +97,25 @@ function renderMessageContent(content, isUser) {
   return parts;
 }
 
+function formatCompactTokens(value) {
+  const num = Number(value) || 0;
+  if (num >= 1_000_000) {
+    const v = num / 1_000_000;
+    return `${v % 1 === 0 ? v.toFixed(0) : v.toFixed(2).replace(/0$/, '')}M`;
+  }
+  if (num >= 1_000) {
+    const v = num / 1_000;
+    return `${v % 1 === 0 ? v.toFixed(0) : v.toFixed(2).replace(/0$/, '')}K`;
+  }
+  return String(Math.round(num));
+}
+
+function getUsageBarColor(percent) {
+  if (percent >= 95) return 'bg-rose-500';
+  if (percent >= 80) return 'bg-amber-500';
+  return 'bg-indigo-500';
+}
+
 function formatTime(value) {
   if (!value) return '';
   const normalized = value.includes('T') ? value : `${value.replace(' ', 'T')}Z`;
@@ -111,6 +130,7 @@ function formatTime(value) {
 export default function AssistantDrawer({ isOpen, onClose, onOpenSettings, isAdmin }) {
   const [messages, setMessages] = useState([]);
   const [status, setStatus] = useState(null);
+  const [usage, setUsage] = useState(null);
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -123,9 +143,13 @@ export default function AssistantDrawer({ isOpen, onClose, onOpenSettings, isAdm
     try {
       setLoading(true);
       setError('');
-      const res = await api.getAssistantMessages();
-      setMessages(Array.isArray(res?.messages) ? res.messages : []);
-      setStatus(res?.status || null);
+      const [msgRes, usageRes] = await Promise.all([
+        api.getAssistantMessages(),
+        api.getAssistantUsage().catch(() => null),
+      ]);
+      setMessages(Array.isArray(msgRes?.messages) ? msgRes.messages : []);
+      setStatus(msgRes?.status || null);
+      if (usageRes) setUsage(usageRes);
     } catch (err) {
       setError(err.message || 'Erro ao carregar mensagens.');
     } finally {
@@ -179,6 +203,9 @@ export default function AssistantDrawer({ isOpen, onClose, onOpenSettings, isAdm
         res.userMessage,
         res.assistantMessage,
       ]);
+      if (res?.usage) {
+        setUsage(res.usage);
+      }
 
       if (res?.created_type) {
         window.dispatchEvent(
@@ -252,10 +279,56 @@ export default function AssistantDrawer({ isOpen, onClose, onOpenSettings, isAdm
                 />
                 <span className="truncate text-[11px] text-slate-500 dark:text-slate-400">
                   {hasGemini
-                    ? `Gemini ativo (${status?.geminiModel || 'gemini-2.5-flash'})`
+                    ? `Gemini ativo (${usage?.model || status?.geminiModel || 'gemini-2.5-flash'})`
                     : 'Gemini não configurado'}
                 </span>
               </div>
+              {usage && (
+                <div
+                  className="mt-1.5 grid grid-cols-3 gap-2"
+                  title="Medidor local contabilizando chamadas feitas pelo Rotina (Mensageiro Web e Telegram)"
+                >
+                  {[
+                    {
+                      key: 'RPM',
+                      current: usage.rpm || 0,
+                      limit: usage.limits?.rpm || 15,
+                      text: `${usage.rpm || 0}/${usage.limits?.rpm || 15}`,
+                    },
+                    {
+                      key: 'TPM',
+                      current: usage.tpm || 0,
+                      limit: usage.limits?.tpm || 250000,
+                      text: `${formatCompactTokens(usage.tpm || 0)}/${formatCompactTokens(
+                        usage.limits?.tpm || 250000
+                      )}`,
+                    },
+                    {
+                      key: 'RPD',
+                      current: usage.rpd || 0,
+                      limit: usage.limits?.rpd || 500,
+                      text: `${usage.rpd || 0}/${usage.limits?.rpd || 500}`,
+                    },
+                  ].map((item) => {
+                    const pct = item.limit > 0 ? Math.min(100, (item.current / item.limit) * 100) : 0;
+                    const barColor = getUsageBarColor(pct);
+                    return (
+                      <div key={item.key} className="min-w-0">
+                        <div className="flex items-center justify-between gap-1 text-[9px] leading-none text-slate-500 dark:text-slate-400">
+                          <span className="font-semibold tracking-wide">{item.key}</span>
+                          <span className="truncate font-mono tabular-nums">{item.text}</span>
+                        </div>
+                        <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                          <div
+                            className={`h-full rounded-full transition-all duration-300 ${barColor}`}
+                            style={{ width: `${Math.max(item.current > 0 ? 4 : 0, pct)}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 

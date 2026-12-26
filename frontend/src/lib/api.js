@@ -291,6 +291,7 @@ export const api = {
 
   // Assistant (Unified AI Chat)
   getAssistantMessages: () => request('/assistant/messages'),
+  getAssistantUsage: () => request('/assistant/usage'),
   sendAssistantMessage: (text) =>
     request('/assistant/message', { method: 'POST', body: { text } }),
   clearAssistantMessages: () => request('/assistant/messages', { method: 'DELETE' }),

@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const { db } = require('../db');
-const { getGeminiConfig, DEFAULT_GEMINI_MODEL } = require('./appConfig');
+const { getGeminiConfig, readAppConfig, DEFAULT_GEMINI_MODEL } = require('./appConfig');
 const { deriveCreditCardPeriod } = require('./cardPeriod');
 const {
   generateInstallmentOccurrences,
@@ -381,9 +381,128 @@ Data/hora atual (America/Sao_Paulo): ${dateBr} às ${timeBr} (ISO: ${dateIso})
 6. { "action": "web_search", "search_query": "cotação dólar hoje Brasil" }`;
 }
 
+/* ==================== AI Usage Logging & Limits ==================== */
+
+const DEFAULT_MODEL_LIMITS = {
+  'gemini-3.5-flash-lite': { rpm: 15, tpm: 250000, rpd: 500 },
+  'gemini-2.5-flash-lite': { rpm: 15, tpm: 250000, rpd: 1000 },
+  'gemini-2.5-flash': { rpm: 10, tpm: 250000, rpd: 250 },
+  'gemini-2.0-flash': { rpm: 15, tpm: 1000000, rpd: 1500 },
+  'gemini-1.5-flash': { rpm: 15, tpm: 1000000, rpd: 1500 },
+};
+
+function getModelLimits(model) {
+  const modelKey = String(model || DEFAULT_GEMINI_MODEL).trim();
+  const normalized = modelKey.toLowerCase();
+
+  let base = DEFAULT_MODEL_LIMITS[normalized];
+  if (!base) {
+    if (normalized.includes('pro')) {
+      base = { rpm: 5, tpm: 250000, rpd: 100 };
+    } else {
+      base = { rpm: 15, tpm: 250000, rpd: 500 };
+    }
+  }
+
+  const cfg = readAppConfig();
+  const customRoot = cfg?.geminiLimits;
+  if (!customRoot || typeof customRoot !== 'object') {
+    return { ...base };
+  }
+
+  const perModel =
+    customRoot[modelKey] && typeof customRoot[modelKey] === 'object'
+      ? customRoot[modelKey]
+      : customRoot[normalized] && typeof customRoot[normalized] === 'object'
+        ? customRoot[normalized]
+        : null;
+
+  const override = perModel || customRoot;
+  return {
+    rpm: Number.isFinite(Number(override.rpm)) && Number(override.rpm) > 0 ? Number(override.rpm) : base.rpm,
+    tpm: Number.isFinite(Number(override.tpm)) && Number(override.tpm) > 0 ? Number(override.tpm) : base.tpm,
+    rpd: Number.isFinite(Number(override.rpd)) && Number(override.rpd) > 0 ? Number(override.rpd) : base.rpd,
+  };
+}
+
+function logAiUsage({
+  userId = null,
+  channel = 'web',
+  model,
+  usageMetadata = null,
+  status = 'ok',
+  createdAt = null,
+}) {
+  try {
+    const safeChannel = channel === 'telegram' ? 'telegram' : 'web';
+    const safeStatus = ['ok', 'rate_limited', 'error'].includes(status) ? status : 'error';
+    const safeModel = String(model || DEFAULT_GEMINI_MODEL).trim();
+    const promptTokens = Math.max(0, Math.floor(Number(usageMetadata?.promptTokenCount) || 0));
+    const candidatesTokens = Math.max(
+      0,
+      Math.floor(Number(usageMetadata?.candidatesTokenCount) || 0)
+    );
+    const totalTokens = Math.max(
+      0,
+      Math.floor(Number(usageMetadata?.totalTokenCount) || promptTokens + candidatesTokens)
+    );
+    const ts = createdAt ? new Date(createdAt).toISOString() : new Date().toISOString();
+
+    db.prepare(`
+      INSERT INTO ai_usage_logs (
+        user_id, channel, model, prompt_tokens, candidates_tokens, total_tokens, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(userId, safeChannel, safeModel, promptTokens, candidatesTokens, totalTokens, safeStatus, ts);
+  } catch (err) {
+    console.warn('[AI Usage] Falha ao registrar uso:', err.message);
+  }
+}
+
+function getUsageSummary(modelOverride) {
+  const model = String(modelOverride || getGeminiConfig().model || DEFAULT_GEMINI_MODEL).trim();
+  const limits = getModelLimits(model);
+
+  const since60s = new Date(Date.now() - 60_000).toISOString();
+  const { dateIso } = getNowInSaoPaulo();
+  const startOfTodaySp = new Date(`${dateIso}T00:00:00-03:00`).toISOString();
+
+  const recentRow = db
+    .prepare(`
+      SELECT
+        COUNT(*) AS rpm,
+        COALESCE(SUM(total_tokens), 0) AS tpm
+      FROM ai_usage_logs
+      WHERE model = ? AND status = 'ok' AND created_at >= ?
+    `)
+    .get(model, since60s);
+
+  const dailyRow = db
+    .prepare(`
+      SELECT COUNT(*) AS rpd
+      FROM ai_usage_logs
+      WHERE model = ? AND status = 'ok' AND created_at >= ?
+    `)
+    .get(model, startOfTodaySp);
+
+  return {
+    model,
+    rpm: Number(recentRow?.rpm) || 0,
+    tpm: Number(recentRow?.tpm) || 0,
+    rpd: Number(dailyRow?.rpd) || 0,
+    limits,
+  };
+}
+
 /* ==================== Gemini REST Client ==================== */
 
-async function callGeminiRest({ apiKey, model, systemInstruction, history }) {
+async function callGeminiRest({
+  apiKey,
+  model,
+  systemInstruction,
+  history,
+  userId = null,
+  channel = 'web',
+}) {
   const candidates = Array.from(
     new Set([
       model || DEFAULT_GEMINI_MODEL,
@@ -395,6 +514,7 @@ async function callGeminiRest({ apiKey, model, systemInstruction, history }) {
 
   let lastError = null;
   for (const modelName of candidates) {
+    let logged = false;
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
         modelName
@@ -417,6 +537,13 @@ async function callGeminiRest({ apiKey, model, systemInstruction, history }) {
 
       const bodyText = await response.text();
       if (!response.ok) {
+        logAiUsage({
+          userId,
+          channel,
+          model: modelName,
+          status: response.status === 429 ? 'rate_limited' : 'error',
+        });
+        logged = true;
         let msg = `Gemini HTTP ${response.status}`;
         try {
           const parsedErr = JSON.parse(bodyText);
@@ -433,9 +560,26 @@ async function callGeminiRest({ apiKey, model, systemInstruction, history }) {
         .join('')
         .trim();
 
+      logAiUsage({
+        userId,
+        channel,
+        model: modelName,
+        usageMetadata: data?.usageMetadata || null,
+        status: text ? 'ok' : 'error',
+      });
+      logged = true;
+
       if (text) return text;
       throw new Error(`Modelo ${modelName} retornou resposta vazia.`);
     } catch (err) {
+      if (!logged) {
+        logAiUsage({
+          userId,
+          channel,
+          model: modelName,
+          status: 'error',
+        });
+      }
       lastError = err;
     }
   }
@@ -498,7 +642,14 @@ function formatWebSearchReply(text, sources = []) {
   return `${baseText}\n\nFontes:\n${lines.join('\n')}`;
 }
 
-async function callGeminiWebSearch({ apiKey, model, query, useSearchTool = true }) {
+async function callGeminiWebSearch({
+  apiKey,
+  model,
+  query,
+  useSearchTool = true,
+  userId = null,
+  channel = 'web',
+}) {
   const { dateBr, dateIso, timeBr } = getNowInSaoPaulo();
   const candidates = Array.from(
     new Set([model || DEFAULT_GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-2.0-flash'])
@@ -513,6 +664,7 @@ async function callGeminiWebSearch({ apiKey, model, query, useSearchTool = true 
 
   let lastError = null;
   for (const modelName of candidates) {
+    let logged = false;
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
         modelName
@@ -545,6 +697,13 @@ async function callGeminiWebSearch({ apiKey, model, query, useSearchTool = true 
 
       const bodyText = await response.text();
       if (!response.ok) {
+        logAiUsage({
+          userId,
+          channel,
+          model: modelName,
+          status: response.status === 429 ? 'rate_limited' : 'error',
+        });
+        logged = true;
         let msg = `Gemini HTTP ${response.status}`;
         try {
           const parsedErr = JSON.parse(bodyText);
@@ -562,6 +721,15 @@ async function callGeminiWebSearch({ apiKey, model, query, useSearchTool = true 
         .join('')
         .trim();
 
+      logAiUsage({
+        userId,
+        channel,
+        model: modelName,
+        usageMetadata: data?.usageMetadata || null,
+        status: text ? 'ok' : 'error',
+      });
+      logged = true;
+
       if (text) {
         return {
           text,
@@ -571,6 +739,14 @@ async function callGeminiWebSearch({ apiKey, model, query, useSearchTool = true 
       }
       throw new Error(`Modelo ${modelName} retornou resposta vazia.`);
     } catch (err) {
+      if (!logged) {
+        logAiUsage({
+          userId,
+          channel,
+          model: modelName,
+          status: 'error',
+        });
+      }
       lastError = err;
     }
   }
@@ -578,7 +754,14 @@ async function callGeminiWebSearch({ apiKey, model, query, useSearchTool = true 
   throw lastError || new Error('Não foi possível concluir a pesquisa no Google Gemini.');
 }
 
-async function executeWebSearch({ apiKey, model, query, webSearchClient = null }) {
+async function executeWebSearch({
+  apiKey,
+  model,
+  query,
+  webSearchClient = null,
+  userId = null,
+  channel = 'web',
+}) {
   const cleanQuery = String(query || '').trim();
   if (!cleanQuery) {
     return {
@@ -651,6 +834,8 @@ async function executeWebSearch({ apiKey, model, query, webSearchClient = null }
         model,
         query: cleanQuery,
         useSearchTool: true,
+        userId,
+        channel,
       });
       text = result.text;
       sources = result.sources;
@@ -662,6 +847,8 @@ async function executeWebSearch({ apiKey, model, query, webSearchClient = null }
           model,
           query: cleanQuery,
           useSearchTool: false,
+          userId,
+          channel,
         });
         text = fallbackResult.text;
       } catch (fallbackErr) {
@@ -1102,6 +1289,7 @@ async function processMessage({
   }
 
   // Direct /pesquisar command skips JSON classifier
+  const channel = String(sessionKey || '').startsWith('tg:') ? 'telegram' : 'web';
   const searchCmdMatch = cleanText.match(/^\/pesquisar(?:\s+([\s\S]+))?$/i);
   if (searchCmdMatch) {
     const query = String(searchCmdMatch[1] || '').trim();
@@ -1115,7 +1303,14 @@ async function processMessage({
     }
 
     const history = [...getSession(sessionKey), { role: 'user', parts: [{ text: cleanText }] }];
-    const outcome = await executeWebSearch({ apiKey, model, query, webSearchClient });
+    const outcome = await executeWebSearch({
+      apiKey,
+      model,
+      query,
+      webSearchClient,
+      userId,
+      channel,
+    });
     history.push({ role: 'model', parts: [{ text: outcome.reply }] });
     saveSession(sessionKey, history);
     return outcome;
@@ -1144,7 +1339,7 @@ async function processMessage({
 
   const rawReply = geminiClient
     ? await geminiClient({ apiKey, model, systemInstruction, history })
-    : await callGeminiRest({ apiKey, model, systemInstruction, history });
+    : await callGeminiRest({ apiKey, model, systemInstruction, history, userId, channel });
 
   let parsed;
   try {
@@ -1201,6 +1396,8 @@ async function processMessage({
       model,
       query: searchQuery,
       webSearchClient,
+      userId,
+      channel,
     });
     history.push({ role: 'model', parts: [{ text: outcome.reply }] });
     saveSession(sessionKey, history);
@@ -1230,6 +1427,9 @@ module.exports = {
   extractGroundingSources,
   formatWebSearchReply,
   executeWebSearch,
+  logAiUsage,
+  getModelLimits,
+  getUsageSummary,
   buildSystemInstruction,
   processMessage,
 };
