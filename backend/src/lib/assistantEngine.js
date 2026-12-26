@@ -1659,6 +1659,238 @@ async function fetchWebSearchBundle(query, maxResults = 6, options = {}) {
   };
 }
 
+function parseNumericPrice(raw) {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw > 0 ? round2(raw) : null;
+  }
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.replace(/R\$/gi, '').replace(/[^\d.,]/g, '').trim();
+  if (!cleaned) return null;
+
+  let normalized = cleaned;
+  const lastComma = cleaned.lastIndexOf(',');
+  const lastDot = cleaned.lastIndexOf('.');
+
+  if (lastComma !== -1 && lastDot !== -1) {
+    if (lastComma > lastDot) {
+      // BR format: 1.299,90
+      normalized = cleaned.replace(/\./g, '').replace(',', '.');
+    } else {
+      // US format: 1,299.90
+      normalized = cleaned.replace(/,/g, '');
+    }
+  } else if (lastComma !== -1) {
+    const afterComma = cleaned.slice(lastComma + 1);
+    if (/^\d{1,2}$/.test(afterComma)) {
+      normalized = cleaned.replace(',', '.');
+    } else {
+      normalized = cleaned.replace(/,/g, '');
+    }
+  } else if (lastDot !== -1) {
+    if (/^\d{1,3}(?:\.\d{3})+$/.test(cleaned)) {
+      normalized = cleaned.replace(/\./g, '');
+    }
+  }
+
+  const val = Number.parseFloat(normalized);
+  return Number.isFinite(val) && val > 0 ? round2(val) : null;
+}
+
+function hasProductSchemaType(node) {
+  const t = node?.['@type'];
+  if (typeof t === 'string') return t.toLowerCase() === 'product' || t.toLowerCase().includes('product');
+  if (Array.isArray(t)) return t.some((entry) => typeof entry === 'string' && entry.toLowerCase().includes('product'));
+  return false;
+}
+
+function extractOfferPriceFromNode(offers) {
+  const list = Array.isArray(offers) ? offers : offers ? [offers] : [];
+  for (const offer of list) {
+    if (!offer || typeof offer !== 'object') continue;
+    const direct = parseNumericPrice(offer.price);
+    if (direct) return direct;
+    const low = parseNumericPrice(offer.lowPrice);
+    if (low) return low;
+    const specs = Array.isArray(offer.priceSpecification)
+      ? offer.priceSpecification
+      : offer.priceSpecification
+        ? [offer.priceSpecification]
+        : [];
+    for (const spec of specs) {
+      const specPrice = parseNumericPrice(spec?.price);
+      if (specPrice) return specPrice;
+    }
+  }
+  return null;
+}
+
+function findProductPriceInJsonLd(data) {
+  if (!data) return null;
+  if (Array.isArray(data)) {
+    for (const entry of data) {
+      const found = findProductPriceInJsonLd(entry);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (typeof data !== 'object') return null;
+
+  if (hasProductSchemaType(data) && data.offers) {
+    const offerPrice = extractOfferPriceFromNode(data.offers);
+    if (offerPrice) return offerPrice;
+  }
+
+  if (Array.isArray(data['@graph'])) {
+    const graphFound = findProductPriceInJsonLd(data['@graph']);
+    if (graphFound) return graphFound;
+  }
+
+  return null;
+}
+
+function extractLivePriceFromHtml(html) {
+  const source = String(html || '');
+  if (!source) return null;
+
+  // 1. JSON-LD @type: "Product" -> offers.price / offers.lowPrice
+  const jsonLdMatches = source.matchAll(
+    /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
+  );
+  for (const match of jsonLdMatches) {
+    const rawJson = String(match[1] || '').trim();
+    if (!rawJson) continue;
+    try {
+      const parsed = JSON.parse(rawJson);
+      const price = findProductPriceInJsonLd(parsed);
+      if (price) return { price, source: 'json-ld' };
+    } catch {
+      // Ignore malformed JSON-LD blocks
+    }
+  }
+
+  // 2. Meta tags: og:price:amount, product:price:amount, itemprop="price"
+  const metaCandidate =
+    extractMetaTag(source, 'product:price:amount') ||
+    extractMetaTag(source, 'og:price:amount');
+  if (metaCandidate) {
+    const price = parseNumericPrice(metaCandidate);
+    if (price) return { price, source: 'meta' };
+  }
+
+  const itempropMatch =
+    source.match(/itemprop=["']price["'][^>]*content=["']([^"']+)["']/i) ||
+    source.match(/content=["']([^"']+)["'][^>]*itemprop=["']price["']/i) ||
+    source.match(/itemprop=["']price["'][^>]*>([^<]+)</i);
+  if (itempropMatch?.[1]) {
+    const price = parseNumericPrice(decodeHtmlEntities(itempropMatch[1]));
+    if (price) return { price, source: 'meta' };
+  }
+
+  return null;
+}
+
+async function fetchLiveProductPrice(url, options = {}) {
+  const target = String(url || '').trim();
+  if (!target || !/^https?:\/\//i.test(target)) {
+    return { price: null, priceSource: 'cached' };
+  }
+
+  const fetchImpl = options?.fetchImpl || fetchWithTimeout;
+  const timeoutMs =
+    Number.isFinite(Number(options?.timeoutMs)) && Number(options.timeoutMs) > 0
+      ? Number(options.timeoutMs)
+      : 2500;
+
+  try {
+    const res = await fetchImpl(
+      target,
+      {
+        redirect: 'follow',
+        headers: {
+          'User-Agent': WEB_SEARCH_USER_AGENT,
+          Accept:
+            'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+          'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
+        },
+      },
+      timeoutMs
+    );
+
+    if (!res?.ok) {
+      return { price: null, priceSource: 'cached' };
+    }
+
+    const html = await res.text();
+    const extracted = extractLivePriceFromHtml(html);
+    if (extracted?.price) {
+      return { price: extracted.price, priceSource: 'live' };
+    }
+    return { price: null, priceSource: 'cached' };
+  } catch {
+    return { price: null, priceSource: 'cached' };
+  }
+}
+
+async function enrichWithLivePrices(results = [], options = {}) {
+  if (!Array.isArray(results) || results.length === 0) return [];
+  const maxLiveChecks =
+    Number.isFinite(Number(options?.maxLiveChecks)) && Number(options.maxLiveChecks) >= 0
+      ? Number(options.maxLiveChecks)
+      : 4;
+
+  const targetIndices = [];
+  for (let i = 0; i < results.length && targetIndices.length < maxLiveChecks; i += 1) {
+    if (isLikelyProductUrl(results[i]?.url)) {
+      targetIndices.push(i);
+    }
+  }
+
+  const liveMap = new Map();
+  if (targetIndices.length > 0) {
+    const settled = await Promise.allSettled(
+      targetIndices.map((idx) =>
+        fetchLiveProductPrice(results[idx].url, {
+          fetchImpl: options?.fetchImpl,
+          timeoutMs: options?.timeoutMs,
+        })
+      )
+    );
+    settled.forEach((entry, pos) => {
+      const idx = targetIndices[pos];
+      if (entry.status === 'fulfilled' && entry.value?.priceSource === 'live' && entry.value?.price) {
+        liveMap.set(idx, entry.value.price);
+      }
+    });
+  }
+
+  const enriched = results.map((item, idx) => {
+    if (liveMap.has(idx)) {
+      const livePrice = liveMap.get(idx);
+      const formatted = formatBRL(livePrice);
+      const updatedSnippet =
+        typeof item?.snippet === 'string' && BRL_PRICE_REGEX.test(item.snippet)
+          ? item.snippet.replace(new RegExp(BRL_PRICE_REGEX.source, 'gi'), formatted)
+          : item?.snippet || '';
+      return {
+        ...item,
+        price: livePrice,
+        snippet: updatedSnippet,
+        priceSource: 'live',
+      };
+    }
+    return {
+      ...item,
+      priceSource: 'cached',
+    };
+  });
+
+  // Prioritize items with live-verified prices while preserving relative order
+  return enriched
+    .map((item, idx) => ({ item, idx, tier: item.priceSource === 'live' ? 0 : 1 }))
+    .sort((a, b) => a.tier - b.tier || a.idx - b.idx)
+    .map((entry) => entry.item);
+}
+
 async function fetchWebSearchResults(query, maxResults = 6, options = {}) {
   const bundle = await fetchWebSearchBundle(query, maxResults, options);
   return bundle.results;
@@ -1731,7 +1963,8 @@ function buildWebSearchSynthesisPrompt({
             '4) Em seguida, liste exemplos concretos com o link clicável direto do produto no formato "• [Nome do Produto](URL_EXATA) — Loja — R$ valor" (adicionando "(usado/classificados)" quando for OLX/Enjoei).',
             '5) Priorize itens marcados como "Tipo: produto"; se só houver link de "Tipo: busca/categoria", indique "(página de busca)" ao lado do item.',
             '6) Priorize anúncios nacionais no Brasil e ignore anúncios internacionais/importados (como "compra internacional", "envio internacional" ou "impostos de importação") sempre que houver opções nacionais.',
-            '7) NUNCA invente, encurte ou altere URLs — use estritamente as URLs exatas fornecidas nos resultados abaixo.',
+            '7) Priorize listar itens com "Status preço: AO VIVO" (preço confirmado na página). Para itens marcados como "Status preço: cache do buscador", sinalize discretamente "(preço de referência — confirmar no link)" ao lado do item.',
+            '8) NUNCA invente, encurte ou altere URLs — use estritamente as URLs exatas fornecidas nos resultados abaixo.',
             'Evite resumos genéricos de promoções sem preço.',
             'Se os snippets não trouxerem valores suficientes em R$, informe isso de forma transparente e objetiva.',
             'Não liste uma seção separada de links/fontes no final (ela será anexada automaticamente).',
@@ -1747,9 +1980,14 @@ function buildWebSearchSynthesisPrompt({
     'Não retorne JSON.',
   ].join(' ');
 
-  const numericPrices = searchResults
+  const liveNumericPrices = searchResults
+    .filter((r) => r?.priceSource === 'live')
     .map((r) => Number(r?.price))
     .filter((p) => Number.isFinite(p) && p > 0);
+  const allNumericPrices = searchResults
+    .map((r) => Number(r?.price))
+    .filter((p) => Number.isFinite(p) && p > 0);
+  const numericPrices = liveNumericPrices.length > 0 ? liveNumericPrices : allNumericPrices;
   const distinctPrices = Array.from(new Set(numericPrices.map((p) => Math.round(p * 100) / 100)));
   const rangeHint =
     distinctPrices.length === 1
@@ -1786,7 +2024,14 @@ function buildWebSearchSynthesisPrompt({
             const typeLabel = priceIntent
               ? ` | Tipo: ${isLikelyProductUrl(r?.url) ? 'produto' : 'busca/categoria'}`
               : '';
-            return `[${i + 1}] ${r.title}${typeLabel}${storeLabel}${priceLabel} | ${r.url}\n${
+            const priceStatusLabel = priceIntent
+              ? ` | Status preço: ${
+                  r?.priceSource === 'live'
+                    ? 'AO VIVO (confirmado na página)'
+                    : 'cache do buscador (referência)'
+                }`
+              : '';
+            return `[${i + 1}] ${r.title}${typeLabel}${priceStatusLabel}${storeLabel}${priceLabel} | ${r.url}\n${
               r.snippet || ''
             }`.trim();
           }),
@@ -1898,6 +2143,8 @@ async function executeWebSearch({
   query,
   webSearchClient = null,
   searchFetcher = null,
+  livePriceFetchImpl = null,
+  skipLivePriceCheck = false,
   userId = null,
   channel = 'web',
 }) {
@@ -1936,6 +2183,20 @@ async function executeWebSearch({
     const bundle = await fetchWebSearchBundle(cleanQuery, 6);
     searchResults = bundle.results;
     infobox = bundle.infobox;
+  }
+
+  // Step 1.5: Validate real-time product prices directly on store pages (up to 4 product links)
+  if (
+    priceIntent &&
+    !isFinancialQuoteQuery(cleanQuery) &&
+    searchResults.length > 0 &&
+    !skipLivePriceCheck
+  ) {
+    searchResults = await enrichWithLivePrices(searchResults, {
+      fetchImpl: livePriceFetchImpl || undefined,
+      maxLiveChecks: 4,
+      timeoutMs: 2500,
+    });
   }
 
   const sources = searchResults.map((r) => ({ title: r.title || r.url, uri: r.url }));
@@ -2622,6 +2883,10 @@ module.exports = {
   searchWikipediaPt,
   fetchWebSearchBundle,
   fetchWebSearchResults,
+  parseNumericPrice,
+  extractLivePriceFromHtml,
+  fetchLiveProductPrice,
+  enrichWithLivePrices,
   formatWebSearchReply,
   buildWebSearchSynthesisPrompt,
   executeWebSearch,
