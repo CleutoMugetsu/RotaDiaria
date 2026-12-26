@@ -551,6 +551,7 @@ async function callGeminiRest({
         } catch {
           // keep default msg
         }
+        console.warn(`[Gemini][Classifier][${modelName}] HTTP ${response.status}: ${msg}`);
         throw new Error(msg);
       }
 
@@ -720,6 +721,7 @@ async function transcribeAudio(buffer, mimeType, userId = null, channel = 'web',
         } catch {
           // keep default msg
         }
+        console.warn(`[Gemini][Audio][${modelName}] HTTP ${response.status}: ${msg}`);
         throw new Error(msg);
       }
 
@@ -757,6 +759,56 @@ async function transcribeAudio(buffer, mimeType, userId = null, channel = 'web',
 }
 
 /* ==================== Real-time Web Search (Google Search Grounding) ==================== */
+
+const INTERNAL_ACTION_REGEX =
+  /\b(chamado|ticket|tarefa|compra\s+futura|wishlist|gastei|paguei|recebi|transferi|transfer[eê]ncia|parcela\w*|fatura|pix|cart[aã]o|boleto|d[eé]bito|cr[eé]dito|sal[aá]rio|receita|despesa)\b/i;
+
+function detectDirectWebSearchQuery(text) {
+  const raw = String(text || '').trim();
+  if (!raw || raw.length < 6) return null;
+  if (/https?:\/\//i.test(raw)) return null;
+  if (INTERNAL_ACTION_REGEX.test(raw)) return null;
+
+  // Strip brief leading greetings/politeness
+  const stripped = raw
+    .replace(/^(?:(?:opa|oi|ol[aá]|ei|hey|fala|bom\s+dia|boa\s+tarde|boa\s+noite|por\s+favor|pfv)[,!.\s]+)+/i, '')
+    .trim();
+
+  if (!stripped) return null;
+
+  // Pattern 1: "pesquisa(r) (aí) (pra mim) ..."
+  const p1 = stripped.match(
+    /^pesquis(?:a|e|ar)\s+(?:(?:a[ií]|ai|pra\s+mim|para\s+mim|aqui|por\s+favor|pfv|sobre|no\s+google|na\s+web|na\s+internet)[,\s]+)*(.+)$/i
+  );
+  if (p1?.[1]) {
+    const q = p1[1].replace(/[?!.]+$/, '').trim();
+    return q.length >= 2 ? q : null;
+  }
+
+  // Pattern 2: "busca(r)/procura(r) na web/internet/google ..."
+  const p2 = stripped.match(
+    /^(?:busca|busque|buscar|procura|procure|procurar)\s+(?:na\s+(?:web|internet)|no\s+google)\s+(?:(?:sobre|por|pra\s+mim|para\s+mim)[,\s]+)*(.+)$/i
+  );
+  if (p2?.[1]) {
+    const q = p2[1].replace(/[?!.]+$/, '').trim();
+    return q.length >= 2 ? q : null;
+  }
+
+  // Pattern 3: common real-time factual questions
+  if (
+    /^(?:qual\s+(?:[eé]\s+)?(?:a\s+|o\s+)?(?:cota[cç][aã]o|pre[cç]o\s+do\s+(?:d[oó]lar|euro|bitcoin|btc)|valor\s+do\s+(?:d[oó]lar|euro|bitcoin|btc)|selic|previs[aã]o\s+do\s+tempo|clima|temperatura)|quanto\s+(?:t[aá]|est[aá]|custa)\s+o\s+(?:d[oó]lar|euro|bitcoin|btc)|(?:[uú]ltimas\s+)?not[ií]cias\s+(?:de|sobre|do|da))\b/i.test(
+      stripped
+    )
+  ) {
+    return stripped.replace(/[.]+$/, '').trim();
+  }
+
+  return null;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function extractGroundingSources(candidate, maxSources = 5) {
   const chunks = candidate?.groundingMetadata?.groundingChunks;
@@ -823,91 +875,106 @@ async function callGeminiWebSearch({
   ].join(' ');
 
   let lastError = null;
-  for (const modelName of candidates) {
-    let logged = false;
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-        modelName
-      )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const modelName = candidates[i];
+    const maxAttempts = useSearchTool && i === 0 ? 2 : 1;
 
-      const payload = {
-        systemInstruction: {
-          parts: [{ text: systemText }],
-        },
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: query }],
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      let logged = false;
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+          modelName
+        )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+        const payload = {
+          systemInstruction: {
+            parts: [{ text: systemText }],
           },
-        ],
-        generationConfig: {
-          temperature: 0.2,
-        },
-      };
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: query }],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.2,
+          },
+        };
 
-      if (useSearchTool) {
-        payload.tools = [{ googleSearch: {} }];
-      }
+        if (useSearchTool) {
+          payload.tools = [{ googleSearch: {} }];
+        }
 
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
 
-      const bodyText = await response.text();
-      if (!response.ok) {
+        const bodyText = await response.text();
+        if (!response.ok) {
+          logAiUsage({
+            userId,
+            channel,
+            model: modelName,
+            status: response.status === 429 ? 'rate_limited' : 'error',
+          });
+          logged = true;
+          let msg = `Gemini HTTP ${response.status}`;
+          try {
+            const parsedErr = JSON.parse(bodyText);
+            if (parsedErr?.error?.message) msg = parsedErr.error.message;
+          } catch {
+            // keep default msg
+          }
+          console.warn(
+            `[Gemini][WebSearch][${modelName}][tool=${useSearchTool}][try=${attempt}] HTTP ${response.status}: ${msg}`
+          );
+
+          // Single burst retry on first model HTTP 429 (common right after audio transcription)
+          if (useSearchTool && i === 0 && response.status === 429 && attempt < maxAttempts) {
+            await sleep(1200);
+            continue;
+          }
+          throw new Error(msg);
+        }
+
+        const data = JSON.parse(bodyText);
+        const candidate = data?.candidates?.[0];
+        const text = candidate?.content?.parts
+          ?.map((p) => p?.text || '')
+          .join('')
+          .trim();
+
         logAiUsage({
           userId,
           channel,
           model: modelName,
-          status: response.status === 429 ? 'rate_limited' : 'error',
+          usageMetadata: data?.usageMetadata || null,
+          status: text ? 'ok' : 'error',
         });
         logged = true;
-        let msg = `Gemini HTTP ${response.status}`;
-        try {
-          const parsedErr = JSON.parse(bodyText);
-          if (parsedErr?.error?.message) msg = parsedErr.error.message;
-        } catch {
-          // keep default msg
+
+        if (text) {
+          return {
+            text,
+            sources: useSearchTool ? extractGroundingSources(candidate, 5) : [],
+            usedFallback: !useSearchTool,
+          };
         }
-        throw new Error(msg);
+        throw new Error(`Modelo ${modelName} retornou resposta vazia.`);
+      } catch (err) {
+        if (!logged) {
+          logAiUsage({
+            userId,
+            channel,
+            model: modelName,
+            status: 'error',
+          });
+        }
+        lastError = err;
+        break;
       }
-
-      const data = JSON.parse(bodyText);
-      const candidate = data?.candidates?.[0];
-      const text = candidate?.content?.parts
-        ?.map((p) => p?.text || '')
-        .join('')
-        .trim();
-
-      logAiUsage({
-        userId,
-        channel,
-        model: modelName,
-        usageMetadata: data?.usageMetadata || null,
-        status: text ? 'ok' : 'error',
-      });
-      logged = true;
-
-      if (text) {
-        return {
-          text,
-          sources: useSearchTool ? extractGroundingSources(candidate, 5) : [],
-          usedFallback: !useSearchTool,
-        };
-      }
-      throw new Error(`Modelo ${modelName} retornou resposta vazia.`);
-    } catch (err) {
-      if (!logged) {
-        logAiUsage({
-          userId,
-          channel,
-          model: modelName,
-          status: 'error',
-        });
-      }
-      lastError = err;
     }
   }
 
@@ -1476,6 +1543,25 @@ async function processMessage({
     return outcome;
   }
 
+  // Fast-path: bypass JSON classifier & full financial context (~1.45K tokens) on direct web searches
+  if (getSession(sessionKey).length === 0) {
+    const directQuery = detectDirectWebSearchQuery(cleanText);
+    if (directQuery) {
+      const history = [{ role: 'user', parts: [{ text: cleanText }] }];
+      const outcome = await executeWebSearch({
+        apiKey,
+        model,
+        query: directQuery,
+        webSearchClient,
+        userId,
+        channel,
+      });
+      history.push({ role: 'model', parts: [{ text: outcome.reply }] });
+      saveSession(sessionKey, history);
+      return outcome;
+    }
+  }
+
   // Pre-process URL for automatic scraping
   let promptForAi = cleanText;
   const urlMatch = cleanText.match(/(https?:\/\/[^\s]+)/i);
@@ -1585,6 +1671,7 @@ module.exports = {
   resetSession,
   extractUrlMetadata,
   extractGroundingSources,
+  detectDirectWebSearchQuery,
   formatWebSearchReply,
   executeWebSearch,
   normalizeAudioMimeType,

@@ -41,6 +41,39 @@ const CREATED_BADGES = {
   },
 };
 
+function renderInlineFormatting(text, keyPrefix) {
+  // Safely renders **bold** and *italic* without dangerouslySetInnerHTML
+  const fmtRegex = /\*\*([^*\n]+)\*\*|\*([^*\n]+)\*/g;
+  const out = [];
+  let lastIndex = 0;
+
+  for (const match of text.matchAll(fmtRegex)) {
+    const start = match.index ?? 0;
+    if (start > lastIndex) {
+      out.push(text.slice(lastIndex, start));
+    }
+    if (match[1]) {
+      out.push(
+        <strong key={`${keyPrefix}-b-${start}`} className="font-semibold">
+          {match[1]}
+        </strong>
+      );
+    } else if (match[2]) {
+      out.push(
+        <em key={`${keyPrefix}-i-${start}`} className="italic">
+          {match[2]}
+        </em>
+      );
+    }
+    lastIndex = start + match[0].length;
+  }
+
+  if (lastIndex < text.length) {
+    out.push(text.slice(lastIndex));
+  }
+  return out;
+}
+
 function renderMessageContent(content, isUser) {
   const text = String(content || '');
   const linkClass = isUser
@@ -55,7 +88,7 @@ function renderMessageContent(content, isUser) {
   for (const match of text.matchAll(tokenRegex)) {
     const start = match.index ?? 0;
     if (start > lastIndex) {
-      parts.push(text.slice(lastIndex, start));
+      parts.push(...renderInlineFormatting(text.slice(lastIndex, start), `pre-${start}`));
     }
 
     if (match[1] && match[2]) {
@@ -92,7 +125,7 @@ function renderMessageContent(content, isUser) {
   }
 
   if (lastIndex < text.length) {
-    parts.push(text.slice(lastIndex));
+    parts.push(...renderInlineFormatting(text.slice(lastIndex), `tail-${lastIndex}`));
   }
 
   return parts;
