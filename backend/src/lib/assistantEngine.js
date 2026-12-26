@@ -735,10 +735,13 @@ async function transcribeAudio(buffer, mimeType, userId = null, channel = 'web',
   throw lastError || new Error('Não foi possível transcrever o áudio no Google Gemini.');
 }
 
-/* ==================== Real-time Web Search (Google Search Grounding) ==================== */
+/* ==================== Real-time Web Search (DuckDuckGo + Wikipedia PT-BR) ==================== */
 
 const INTERNAL_ACTION_REGEX =
   /\b(chamado|ticket|tarefa|compra\s+futura|wishlist|gastei|paguei|recebi|transferi|transfer[eê]ncia|parcela\w*|fatura|pix|cart[aã]o|boleto|d[eé]bito|cr[eé]dito|sal[aá]rio|receita|despesa)\b/i;
+
+const WEB_SEARCH_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
 function detectDirectWebSearchQuery(text) {
   const raw = String(text || '').trim();
@@ -753,9 +756,9 @@ function detectDirectWebSearchQuery(text) {
 
   if (!stripped) return null;
 
-  // Pattern 1: "pesquisa(r) (aí) (pra mim) ..."
+  // Pattern 1: "pesquisa/pesquise/pesquisam/pesquisar (aí) (pra mim) ..."
   const p1 = stripped.match(
-    /^pesquis(?:a|e|ar)\s+(?:(?:a[ií]|ai|pra\s+mim|para\s+mim|aqui|por\s+favor|pfv|sobre|no\s+google|na\s+web|na\s+internet)[,\s]+)*(.+)$/i
+    /^pesquis\w*\s+(?:(?:a[ií]|ai|pra\s+mim|para\s+mim|aqui|por\s+favor|pfv|sobre|no\s+google|na\s+web|na\s+internet)[,\s]+)*(.+)$/i
   );
   if (p1?.[1]) {
     const q = p1[1].replace(/[?!.]+$/, '').trim();
@@ -783,8 +786,163 @@ function detectDirectWebSearchQuery(text) {
   return null;
 }
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function decodeHtmlEntities(input) {
+  return String(input || '')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;|&#x27;/gi, "'")
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&#(\d+);/g, (_m, dec) => String.fromCharCode(Number(dec)))
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+function stripHtmlTags(html) {
+  return decodeHtmlEntities(String(html || '').replace(/<[^>]+>/g, ' '))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function unwrapDuckDuckGoUrl(rawHref) {
+  let href = decodeHtmlEntities(String(rawHref || '').trim());
+  if (!href) return '';
+  if (href.startsWith('//')) href = `https:${href}`;
+  if (/^https?:\/\/(?:www\.|html\.|lite\.)?duckduckgo\.com\/l\/?\?/i.test(href)) {
+    try {
+      const parsed = new URL(href);
+      const target = parsed.searchParams.get('uddg');
+      if (target) href = target;
+    } catch {
+      // keep raw href
+    }
+  }
+  if (!/^https?:\/\//i.test(href)) return '';
+  if (/duckduckgo\.com\/y\.js/i.test(href)) return '';
+  return href;
+}
+
+function parseDuckDuckGoHtml(html, maxResults = 5) {
+  const source = String(html || '');
+  if (!source) return [];
+
+  const results = [];
+  const seen = new Set();
+
+  // Format 1: DuckDuckGo HTML (html.duckduckgo.com/html)
+  const linkRegex = /<a[^>]*class=["'][^"']*result__a[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const links = [...source.matchAll(linkRegex)];
+  const snippetRegex = /<(?:a|div)[^>]*class=["'][^"']*result__snippet[^"']*["'][^>]*>([\s\S]*?)<\/(?:a|div)>/gi;
+  const snippets = [...source.matchAll(snippetRegex)];
+
+  for (let i = 0; i < links.length && results.length < maxResults; i += 1) {
+    const url = unwrapDuckDuckGoUrl(links[i][1]);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    const title = stripHtmlTags(links[i][2]) || url;
+    const snippet = snippets[i]?.[1] ? stripHtmlTags(snippets[i][1]) : '';
+    results.push({ title, snippet, url });
+  }
+
+  if (results.length > 0) return results;
+
+  // Format 2: DuckDuckGo Lite (lite.duckduckgo.com/lite)
+  const liteLinkRegex = /<a[^>]*href=["']([^"']+)["'][^>]*class=["'][^"']*result-link[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const liteLinks = [...source.matchAll(liteLinkRegex)];
+  const liteSnippetRegex = /<td[^>]*class=["'][^"']*result-snippet[^"']*["'][^>]*>([\s\S]*?)<\/td>/gi;
+  const liteSnippets = [...source.matchAll(liteSnippetRegex)];
+
+  for (let i = 0; i < liteLinks.length && results.length < maxResults; i += 1) {
+    const url = unwrapDuckDuckGoUrl(liteLinks[i][1]);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    const title = stripHtmlTags(liteLinks[i][2]) || url;
+    const snippet = liteSnippets[i]?.[1] ? stripHtmlTags(liteSnippets[i][1]) : '';
+    results.push({ title, snippet, url });
+  }
+
+  return results;
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 5000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function searchDuckDuckGo(query, maxResults = 5) {
+  const q = encodeURIComponent(String(query || '').trim());
+  const headers = {
+    'User-Agent': WEB_SEARCH_USER_AGENT,
+    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
+  };
+
+  const endpoints = [
+    `https://html.duckduckgo.com/html/?q=${q}&kl=br-pt`,
+    `https://lite.duckduckgo.com/lite/?q=${q}&kl=br-pt`,
+  ];
+
+  for (const endpoint of endpoints) {
+    try {
+      const res = await fetchWithTimeout(endpoint, { headers }, 5000);
+      if (!res.ok) {
+        console.warn(`[WebSearch][DuckDuckGo] HTTP ${res.status} em ${endpoint}`);
+        continue;
+      }
+      const html = await res.text();
+      const parsed = parseDuckDuckGoHtml(html, maxResults);
+      if (parsed.length > 0) return parsed;
+    } catch (err) {
+      console.warn(`[WebSearch][DuckDuckGo] Falha em ${endpoint}: ${err.message}`);
+    }
+  }
+  return [];
+}
+
+async function searchWikipediaPt(query, maxResults = 3) {
+  const q = encodeURIComponent(String(query || '').trim());
+  const url = `https://pt.wikipedia.org/w/api.php?action=query&list=search&srsearch=${q}&format=json&utf8=1&srlimit=${maxResults}`;
+  try {
+    const res = await fetchWithTimeout(
+      url,
+      {
+        headers: {
+          'User-Agent': 'RotinaPersonalApp/2.2 (self-hosted assistant)',
+          Accept: 'application/json',
+        },
+      },
+      5000
+    );
+    if (!res.ok) {
+      console.warn(`[WebSearch][Wikipedia] HTTP ${res.status}`);
+      return [];
+    }
+    const data = await res.json();
+    const items = data?.query?.search;
+    if (!Array.isArray(items)) return [];
+
+    return items.slice(0, maxResults).map((item) => ({
+      title: String(item.title || '').trim(),
+      snippet: stripHtmlTags(item.snippet || ''),
+      url: `https://pt.wikipedia.org/wiki/${encodeURIComponent(
+        String(item.title || '').trim().replace(/\s+/g, '_')
+      )}`,
+    }));
+  } catch (err) {
+    console.warn(`[WebSearch][Wikipedia] Falha: ${err.message}`);
+    return [];
+  }
+}
+
+async function fetchWebSearchResults(query, maxResults = 5) {
+  const ddg = await searchDuckDuckGo(query, maxResults);
+  if (ddg.length > 0) return ddg;
+  return searchWikipediaPt(query, Math.min(3, maxResults));
 }
 
 function extractGroundingSources(candidate, maxSources = 5) {
@@ -821,11 +979,12 @@ function formatWebSearchReply(text, sources = []) {
   if (!Array.isArray(sources) || sources.length === 0) return baseText;
 
   const lines = sources.map((s) => {
-    const cleanTitle = String(s.title || s.uri || '')
+    const rawUri = s.uri || s.url || '';
+    const cleanTitle = String(s.title || rawUri)
       .replace(/[\r\n]+/g, ' ')
       .replace(/[\[\]]/g, '')
       .trim();
-    return `• [${cleanTitle || s.uri}](${s.uri})`;
+    return `• [${cleanTitle || rawUri}](${rawUri})`;
   });
 
   return `${baseText}\n\nFontes:\n${lines.join('\n')}`;
@@ -835,128 +994,111 @@ async function callGeminiWebSearch({
   apiKey,
   model,
   query,
-  useSearchTool = true,
+  searchResults = [],
   userId = null,
   channel = 'web',
 }) {
   const { dateBr, dateIso, timeBr } = getNowInSaoPaulo();
-  // Dedicated routing: googleSearch ONLY on gemini-2.5-flash-lite; plain fallback on primary model (e.g. gemini-3.5-flash-lite)
-  const candidates = useSearchTool
-    ? [getWebSearchModel()]
-    : [model || DEFAULT_GEMINI_MODEL];
+  const modelName = model || DEFAULT_GEMINI_MODEL;
 
   const systemText = [
     'Você é o Assistente Inteligente do Rotina.',
     `Data e hora atual (America/Sao_Paulo): ${dateBr} às ${timeBr} (ISO: ${dateIso}).`,
     'Responda de forma objetiva, clara e natural em português do Brasil.',
-    'Não retorne JSON nem blocos de código markdown; use texto limpo e direto.',
+    searchResults.length > 0
+      ? 'Baseie sua resposta nos resultados de pesquisa fornecidos. Não liste links no final (eles serão anexados automaticamente).'
+      : 'Responda com seu conhecimento geral de forma concisa.',
+    'Não retorne JSON.',
   ].join(' ');
 
-  let lastError = null;
-  for (let i = 0; i < candidates.length; i += 1) {
-    const modelName = candidates[i];
-    const maxAttempts = useSearchTool && i === 0 ? 2 : 1;
+  const userText =
+    searchResults.length > 0
+      ? [
+          `Pergunta: ${query}`,
+          '',
+          'Resultados da web:',
+          ...searchResults.map(
+            (r, i) => `[${i + 1}] ${r.title} | ${r.url}\n${r.snippet || ''}`.trim()
+          ),
+        ].join('\n')
+      : query;
 
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      let logged = false;
+  let logged = false;
+  try {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      modelName
+    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: systemText }],
+        },
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: userText }],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.2,
+        },
+      }),
+    });
+
+    const bodyText = await response.text();
+    if (!response.ok) {
+      logAiUsage({
+        userId,
+        channel,
+        model: modelName,
+        status: response.status === 429 ? 'rate_limited' : 'error',
+      });
+      logged = true;
+      let msg = `Gemini HTTP ${response.status}`;
       try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-          modelName
-        )}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-        const payload = {
-          systemInstruction: {
-            parts: [{ text: systemText }],
-          },
-          contents: [
-            {
-              role: 'user',
-              parts: [{ text: query }],
-            },
-          ],
-          generationConfig: {
-            temperature: 0.2,
-          },
-        };
-
-        if (useSearchTool) {
-          payload.tools = [{ googleSearch: {} }];
-        }
-
-        const response = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-
-        const bodyText = await response.text();
-        if (!response.ok) {
-          logAiUsage({
-            userId,
-            channel,
-            model: modelName,
-            status: response.status === 429 ? 'rate_limited' : 'error',
-          });
-          logged = true;
-          let msg = `Gemini HTTP ${response.status}`;
-          try {
-            const parsedErr = JSON.parse(bodyText);
-            if (parsedErr?.error?.message) msg = parsedErr.error.message;
-          } catch {
-            // keep default msg
-          }
-          console.warn(
-            `[Gemini][WebSearch][${modelName}][tool=${useSearchTool}][try=${attempt}] HTTP ${response.status}: ${msg}`
-          );
-
-          // Single burst retry on first model HTTP 429 (common right after audio transcription)
-          if (useSearchTool && i === 0 && response.status === 429 && attempt < maxAttempts) {
-            await sleep(1200);
-            continue;
-          }
-          throw new Error(msg);
-        }
-
-        const data = JSON.parse(bodyText);
-        const candidate = data?.candidates?.[0];
-        const text = candidate?.content?.parts
-          ?.map((p) => p?.text || '')
-          .join('')
-          .trim();
-
-        logAiUsage({
-          userId,
-          channel,
-          model: modelName,
-          usageMetadata: data?.usageMetadata || null,
-          status: text ? 'ok' : 'error',
-        });
-        logged = true;
-
-        if (text) {
-          return {
-            text,
-            sources: useSearchTool ? extractGroundingSources(candidate, 5) : [],
-            usedFallback: !useSearchTool,
-          };
-        }
-        throw new Error(`Modelo ${modelName} retornou resposta vazia.`);
-      } catch (err) {
-        if (!logged) {
-          logAiUsage({
-            userId,
-            channel,
-            model: modelName,
-            status: 'error',
-          });
-        }
-        lastError = err;
-        break;
+        const parsedErr = JSON.parse(bodyText);
+        if (parsedErr?.error?.message) msg = parsedErr.error.message;
+      } catch {
+        // keep default msg
       }
+      console.warn(`[Gemini][WebSearch][${modelName}] HTTP ${response.status}: ${msg}`);
+      throw new Error(msg);
     }
-  }
 
-  throw lastError || new Error('Não foi possível concluir a pesquisa no Google Gemini.');
+    const data = JSON.parse(bodyText);
+    const candidate = data?.candidates?.[0];
+    const text = candidate?.content?.parts
+      ?.map((p) => p?.text || '')
+      .join('')
+      .trim();
+
+    logAiUsage({
+      userId,
+      channel,
+      model: modelName,
+      usageMetadata: data?.usageMetadata || null,
+      status: text ? 'ok' : 'error',
+    });
+    logged = true;
+
+    if (text) {
+      return { text };
+    }
+    throw new Error(`Modelo ${modelName} retornou resposta vazia.`);
+  } catch (err) {
+    if (!logged) {
+      logAiUsage({
+        userId,
+        channel,
+        model: modelName,
+        status: 'error',
+      });
+    }
+    throw err;
+  }
 }
 
 async function executeWebSearch({
@@ -964,6 +1106,7 @@ async function executeWebSearch({
   model,
   query,
   webSearchClient = null,
+  searchFetcher = null,
   userId = null,
   channel = 'web',
 }) {
@@ -977,19 +1120,37 @@ async function executeWebSearch({
     };
   }
 
-  let text = '';
-  let sources = [];
-  let usedFallback = false;
-  const searchModel = getWebSearchModel();
-  const fallbackModel = model || DEFAULT_GEMINI_MODEL;
+  const synthModel = model || DEFAULT_GEMINI_MODEL;
 
+  // Step 1: Fetch real web results via DuckDuckGo HTML/Lite + Wikipedia PT-BR (no paid API key)
+  let searchResults = [];
+  if (searchFetcher) {
+    try {
+      const fetched = await searchFetcher(cleanQuery, 5);
+      if (Array.isArray(fetched)) {
+        searchResults = fetched.filter((r) => r && r.url && /^https?:\/\//i.test(r.url)).slice(0, 5);
+      }
+    } catch (err) {
+      console.warn(`[WebSearch][Fetcher] Falha: ${err.message}`);
+      searchResults = [];
+    }
+  } else if (!webSearchClient) {
+    searchResults = await fetchWebSearchResults(cleanQuery, 5);
+  }
+
+  const sources = searchResults.map((r) => ({ title: r.title || r.url, uri: r.url }));
+  let text = '';
+  let usedFallback = searchResults.length === 0;
+
+  // Step 2: Synthesize concise PT-BR answer with primary Gemini model (gemini-3.5-flash-lite)
   if (webSearchClient) {
     try {
       const result = await webSearchClient({
         apiKey,
-        model: searchModel,
+        model: synthModel,
         query: cleanQuery,
-        useSearchTool: true,
+        searchResults,
+        useSearchTool: false,
       });
       if (result?.candidates?.[0]) {
         const candidate = result.candidates[0];
@@ -998,74 +1159,48 @@ async function executeWebSearch({
             ?.map((p) => p?.text || '')
             .join('')
             .trim() || '';
-        sources = extractGroundingSources(candidate, 5);
+        if (sources.length === 0) {
+          const gSources = extractGroundingSources(candidate, 5);
+          if (gSources.length > 0) {
+            sources.push(...gSources);
+            usedFallback = false;
+          }
+        }
       } else if (typeof result === 'string') {
         text = result.trim();
       } else if (result && typeof result === 'object') {
         text = String(result.text || '').trim();
-        sources = Array.isArray(result.sources) ? result.sources.slice(0, 5) : [];
-      }
-    } catch {
-      usedFallback = true;
-      try {
-        const fallbackResult = await webSearchClient({
-          apiKey,
-          model: fallbackModel,
-          query: cleanQuery,
-          useSearchTool: false,
-        });
-        if (fallbackResult?.candidates?.[0]) {
-          text =
-            fallbackResult.candidates[0]?.content?.parts
-              ?.map((p) => p?.text || '')
-              .join('')
-              .trim() || '';
-        } else if (typeof fallbackResult === 'string') {
-          text = fallbackResult.trim();
-        } else if (fallbackResult && typeof fallbackResult === 'object') {
-          text = String(fallbackResult.text || '').trim();
+        if (sources.length === 0 && Array.isArray(result.sources) && result.sources.length > 0) {
+          sources.push(...result.sources.slice(0, 5));
+          usedFallback = false;
         }
-      } catch (fallbackErr) {
-        return {
-          reply: `Não foi possível realizar a pesquisa agora: ${fallbackErr.message}`,
-          created_type: null,
-          created_id: null,
-          action: 'web_search',
-        };
       }
+    } catch (err) {
+      return {
+        reply: `Não foi possível realizar a pesquisa agora: ${err.message}`,
+        created_type: null,
+        created_id: null,
+        action: 'web_search',
+      };
     }
   } else {
     try {
       const result = await callGeminiWebSearch({
         apiKey,
-        model: searchModel,
+        model: synthModel,
         query: cleanQuery,
-        useSearchTool: true,
+        searchResults,
         userId,
         channel,
       });
       text = result.text;
-      sources = result.sources;
-    } catch {
-      usedFallback = true;
-      try {
-        const fallbackResult = await callGeminiWebSearch({
-          apiKey,
-          model: fallbackModel,
-          query: cleanQuery,
-          useSearchTool: false,
-          userId,
-          channel,
-        });
-        text = fallbackResult.text;
-      } catch (fallbackErr) {
-        return {
-          reply: `Não foi possível realizar a pesquisa agora: ${fallbackErr.message}`,
-          created_type: null,
-          created_id: null,
-          action: 'web_search',
-        };
-      }
+    } catch (err) {
+      return {
+        reply: `Não foi possível realizar a pesquisa agora: ${err.message}`,
+        created_type: null,
+        created_id: null,
+        action: 'web_search',
+      };
     }
   }
 
@@ -1080,7 +1215,7 @@ async function executeWebSearch({
 
   let reply = formatWebSearchReply(text, sources);
   if (usedFallback) {
-    reply = `${reply}\n\n(Pesquisa em tempo real indisponível no momento — resposta gerada sem busca na web.)`;
+    reply = `${reply}\n\n(Pesquisa na web indisponível no momento — resposta gerada sem consulta externa.)`;
   }
 
   return {
@@ -1462,6 +1597,7 @@ async function processMessage({
   text,
   geminiClient = null,
   webSearchClient = null,
+  searchFetcher = null,
 }) {
   const cleanText = String(text || '').trim();
   if (!cleanText) {
@@ -1515,6 +1651,7 @@ async function processMessage({
       model,
       query,
       webSearchClient,
+      searchFetcher,
       userId,
       channel,
     });
@@ -1533,6 +1670,7 @@ async function processMessage({
         model,
         query: directQuery,
         webSearchClient,
+        searchFetcher,
         userId,
         channel,
       });
@@ -1622,6 +1760,7 @@ async function processMessage({
       model,
       query: searchQuery,
       webSearchClient,
+      searchFetcher,
       userId,
       channel,
     });
@@ -1654,6 +1793,10 @@ module.exports = {
   extractUrlMetadata,
   extractGroundingSources,
   detectDirectWebSearchQuery,
+  parseDuckDuckGoHtml,
+  searchDuckDuckGo,
+  searchWikipediaPt,
+  fetchWebSearchResults,
   formatWebSearchReply,
   executeWebSearch,
   normalizeAudioMimeType,
